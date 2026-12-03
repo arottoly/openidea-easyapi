@@ -1270,6 +1270,8 @@ fn operation_of(
         )?;
     }
     synthesize_path_params(&paths, &mut parameters);
+    warn_path_variable_mismatches(built, &paths, &parameters);
+    drop_mismatched_path_variables(&paths, &mut parameters);
     apply_template_patterns(&mut parameters, &templates);
     drop_query_params_shadowed_by_path(&mut parameters);
     for (name, _) in &world.config.headers {
@@ -1309,6 +1311,20 @@ fn operation_of(
             built,
             format!(
                 "consumes `{media}` but no form fields were bound; exporting an empty form body"
+            ),
+        );
+    }
+    let media_consumes: Vec<&String> = consumes.iter().filter(|media| media.contains('/')).collect();
+    if body.is_some() && media_consumes.len() > 1 {
+        warn(
+            built,
+            format!(
+                "multiple consumes {:?}; exporting {}",
+                media_consumes
+                    .iter()
+                    .map(|media| media.as_str())
+                    .collect::<Vec<_>>(),
+                media_consumes[0]
             ),
         );
     }
@@ -1798,6 +1814,52 @@ fn synthesize_path_params(paths: &[String], parameters: &mut Vec<Parameter>) {
             });
         }
     }
+}
+
+fn path_template_names(paths: &[String]) -> BTreeSet<String> {
+    let mut template_names = BTreeSet::new();
+    for path in paths {
+        let (_, variables) = crate::spring::split_template(path);
+        for variable in variables {
+            template_names.insert(variable.name);
+        }
+    }
+    template_names
+}
+
+/// `@PathVariable("userId")` on `/{id}` binds nothing in Spring; warn when names diverge.
+fn warn_path_variable_mismatches(built: &mut Built, paths: &[String], parameters: &[Parameter]) {
+    let template_names = path_template_names(paths);
+    if template_names.is_empty() {
+        return;
+    }
+    for parameter in parameters {
+        if parameter.location != ParamIn::Path {
+            continue;
+        }
+        if template_names.contains(&parameter.name) {
+            continue;
+        }
+        warn(
+            built,
+            format!(
+                "`@PathVariable(\"{}\")` does not match path template variables {:?}",
+                parameter.name,
+                template_names.iter().cloned().collect::<Vec<_>>()
+            ),
+        );
+    }
+}
+
+/// Keep path params that match the template; drop annotation names Spring cannot bind.
+fn drop_mismatched_path_variables(paths: &[String], parameters: &mut Vec<Parameter>) {
+    let template_names = path_template_names(paths);
+    if template_names.is_empty() {
+        return;
+    }
+    parameters.retain(|parameter| {
+        parameter.location != ParamIn::Path || template_names.contains(&parameter.name)
+    });
 }
 
 /// Unannotated simple parameters become query params, but a name that already
@@ -3362,23 +3424,78 @@ fn push_body_field(body: &mut Option<Schema>, name: &str, schema: Schema) {
 
 fn media_list(node: Node, source: &str, key: &str) -> Vec<String> {
     let mut values = Vec::new();
-    for annotation in annotations(node) {
+    let anns = annotations(node);
+    let prefer_request_mapping = anns.iter().any(|annotation| {
+        let simple = annotation_name(*annotation, source);
+        spring::is_spring_mapping(&simple) && simple == "RequestMapping"
+    });
+    let mut spring_taken = false;
+    for annotation in anns {
         let simple = annotation_name(annotation, source);
+        let is_spring = spring::is_spring_mapping(&simple);
+        if is_spring {
+            if prefer_request_mapping && simple != "RequestMapping" {
+                continue;
+            }
+            // Spring keeps only one mapping annotation; later ones are ignored.
+            if spring_taken {
+                continue;
+            }
+            spring_taken = true;
+        }
         let jakarta = (key == "produces" && simple == "Produces")
             || (key == "consumes" && simple == "Consumes");
         let taken = if jakarta {
             ann_strings(&annotation, source, "value")
-        } else {
+        } else if is_spring {
             ann_strings(&annotation, source, key)
+        } else {
+            Vec::new()
         };
         for value in taken {
-            let value = resolve_media_type(&value);
-            if !values.contains(&value) {
-                values.push(value);
+            push_media(&mut values, &value);
+        }
+        if is_spring {
+            for expression in header_media_expressions(&annotation, source, key) {
+                push_media(&mut values, &expression);
             }
         }
     }
     values
+}
+
+fn push_media(values: &mut Vec<String>, raw: &str) {
+    let value = resolve_media_type(raw);
+    if value.starts_with('!') {
+        // Spring negated media expressions are not consumable/producible types.
+        return;
+    }
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+/// Spring folds `Content-Type=…` / `Accept=…` header conditions into consumes/produces.
+fn header_media_expressions(annotation: &Node, source: &str, key: &str) -> Vec<String> {
+    let wanted = match key {
+        "consumes" => "content-type",
+        "produces" => "accept",
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for expression in ann_strings(annotation, source, "headers") {
+        let expression = expression.trim();
+        let Some((name, value)) = expression.split_once('=') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case(wanted) {
+            let value = value.trim();
+            if !value.is_empty() {
+                out.push(value.to_owned());
+            }
+        }
+    }
+    out
 }
 
 /// Map well-known `MediaType.*_VALUE` field access to the string Spring uses.
@@ -3496,10 +3613,13 @@ fn load_parents(world: &mut World) {
     }
 }
 
+type MappingOverlay = (String, Mapping, Vec<String>, Vec<String>);
+
 fn inherit_members(world: &mut World) {
     let count = world.types.len();
     let mut class_updates = vec![None; count];
     let mut method_updates = vec![Vec::new(); count];
+    let mut mapping_overlays: Vec<Vec<MappingOverlay>> = vec![Vec::new(); count];
     let mut notes = Vec::new();
     for index in 0..count {
         if world.types[index].kind == Kind::Annotation || world.types[index].unresolved.is_some() {
@@ -3527,11 +3647,29 @@ fn inherit_members(world: &mut World) {
                 if !method.mapping.present {
                     continue;
                 }
-                if world.types[index]
+                if let Some(existing) = world.types[index]
                     .methods
                     .iter()
-                    .any(|item| same_signature(item, method))
+                    .find(|item| same_signature(item, method))
                 {
+                    // An override without its own mapping still inherits the
+                    // interface/superclass RequestMappingInfo (Spring RMHM).
+                    if !existing.mapping.present
+                        && !mapping_overlays[index]
+                            .iter()
+                            .any(|(name, _, _, _)| name == &method.name)
+                    {
+                        mapping_overlays[index].push((
+                            method.name.clone(),
+                            method.mapping.clone(),
+                            method.produces.clone(),
+                            method.consumes.clone(),
+                        ));
+                        notes.push(format!(
+                            "inherited mapping for `{}.{}` onto `{}`",
+                            world.types[ancestor].name, method.name, world.types[index].name
+                        ));
+                    }
                     continue;
                 }
                 if method_updates[index]
@@ -3559,6 +3697,22 @@ fn inherit_members(world: &mut World) {
             }
             if world.types[index].class_consumes.is_empty() {
                 world.types[index].class_consumes = consumes;
+            }
+        }
+        for (name, mapping, produces, consumes) in mapping_overlays[index].drain(..) {
+            if let Some(method) = world.types[index]
+                .methods
+                .iter_mut()
+                .find(|method| method.name == name && !method.mapping.present)
+            {
+                method.mapping = mapping;
+                if method.produces.is_empty() {
+                    method.produces = produces;
+                }
+                if method.consumes.is_empty() {
+                    method.consumes = consumes;
+                }
+                method.inherited = true;
             }
         }
         world.types[index]
@@ -4035,6 +4189,161 @@ class OrdersController {
             "{:?}",
             api.warnings
         );
+
+        // Spring 6.2.8 keeps @RequestMapping over composed shortcuts on the same element.
+        let prefer = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class PreferRequestMapping {
+    @org.springframework.web.bind.annotation.GetMapping(\"/x\")
+    @org.springframework.web.bind.annotation.RequestMapping(path=\"/y\", consumes=\"application/xml\", produces=\"text/plain\")
+    String both(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(prefer.operations[0].urls, vec!["* /y".to_owned()]);
+        assert_eq!(prefer.operations[0].body_content, "application/xml");
+        assert_eq!(prefer.operations[0].response_content, "text/plain");
+        assert!(
+            prefer
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("ignores GetMapping")),
+            "{:?}",
+            prefer.warnings
+        );
+    }
+
+    #[test]
+    fn unequal_request_mapping_value_and_path_are_rejected() {
+        let error = analyze(
+            "/Bad.java",
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class Bad {
+    @org.springframework.web.bind.annotation.RequestMapping(value=\"/a\", path=\"/b\")
+    String bad() { return \"ok\"; }
+}
+",
+            Some((4, 11)),
+            &Config::default(),
+            &mut |_| Vec::new(),
+        )
+        .expect_err("unequal value/path must fail");
+        assert!(
+            error.contains("`value` and `path` differ") || error.contains("@AliasFor"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn path_variable_name_mismatch_and_multi_consumes_are_warned() {
+        let mismatch = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(\"/users\")
+class Users {
+    @org.springframework.web.bind.annotation.GetMapping(\"/{id}\")
+    String one(@org.springframework.web.bind.annotation.PathVariable(\"userId\") String userId) {
+        return userId;
+    }
+}
+",
+            (5, 11),
+        );
+        assert!(
+            mismatch
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("@PathVariable(\"userId\")")
+                    && warning.contains("does not match")),
+            "{:?}",
+            mismatch.warnings
+        );
+        assert_eq!(
+            mismatch.operations[0]
+                .parameters
+                .iter()
+                .filter(|parameter| parameter.location == ParamIn::Path)
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["id"],
+            "{:?}",
+            mismatch.operations[0].parameters
+        );
+
+        let multi = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/mc\", consumes={\"application/xml\", \"application/json\"})
+class Multi {
+    @org.springframework.web.bind.annotation.PostMapping(\"/all\")
+    String all(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(multi.operations[0].body_content, "application/xml");
+        assert!(
+            multi
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("multiple consumes")),
+            "{:?}",
+            multi.warnings
+        );
+
+        let headers = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/both\", headers={\"Content-Type=application/xml\", \"Accept=text/plain\"})
+class Both {
+    @org.springframework.web.bind.annotation.PostMapping(\"/x\")
+    String x(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(headers.operations[0].body_content, "application/xml");
+        assert_eq!(headers.operations[0].response_content, "text/plain");
+        assert!(
+            !headers
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("`headers`")),
+            "{:?}",
+            headers.warnings
+        );
+    }
+
+    #[test]
+    fn unmapped_override_inherits_interface_spring_mapping() {
+        let api = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RequestMapping(\"/iface\")
+interface ItemApi {
+    @org.springframework.web.bind.annotation.GetMapping(\"/items\")
+    String items();
+}
+@org.springframework.web.bind.annotation.RestController
+class ItemsController implements ItemApi {
+    @Override
+    public String items() { return \"ok\"; }
+}
+",
+            (8, 6),
+        );
+        assert_eq!(
+            api.operations[0].urls,
+            vec!["GET /iface/items".to_owned()]
+        );
     }
 
     #[test]
@@ -4248,12 +4557,19 @@ class ItemsController implements ItemApi {
 ",
             (8, 6),
         );
-        let urls: Vec<_> = inherited
+        let mut urls: Vec<_> = inherited
             .operations
             .iter()
             .flat_map(|operation| operation.urls.clone())
             .collect();
-        assert_eq!(urls, vec!["GET /items".to_owned()], "{urls:?}");
+        urls.sort();
+        // Unmapped `list(String)` still inherits `/items/{id}` from the interface;
+        // the no-arg `list()` stays as a separate inherited handler.
+        assert_eq!(
+            urls,
+            vec!["GET /items".to_owned(), "GET /items/{id}".to_owned()],
+            "{urls:?}"
+        );
     }
 
     fn operation<'a>(api: &'a ApiFile, name: &str) -> &'a Operation {

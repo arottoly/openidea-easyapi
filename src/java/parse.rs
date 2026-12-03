@@ -56,17 +56,27 @@ pub(crate) fn read_mapping(
     };
     let mut bare_verb = false;
     let mut spring_taken = false;
+    // Spring 6.2.8 keeps a direct `@RequestMapping` over composed verb shortcuts
+    // when both are present on the same element.
+    let prefer_request_mapping = annotations(node).into_iter().any(|annotation| {
+        spring::is_spring_mapping(&annotation_name(annotation, source))
+            && annotation_name(annotation, source) == "RequestMapping"
+    });
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
         if let Some(spec) = spring::mapping_spec(&simple) {
-            if spring::is_spring_mapping(&simple) && spring_taken {
-                mapping.ignored_siblings.push(simple);
-                continue;
-            }
-            mapping.present = true;
             if spring::is_spring_mapping(&simple) {
+                if prefer_request_mapping && simple != "RequestMapping" {
+                    mapping.ignored_siblings.push(simple);
+                    continue;
+                }
+                if spring_taken {
+                    mapping.ignored_siblings.push(simple);
+                    continue;
+                }
                 spring_taken = true;
             }
+            mapping.present = true;
             for name in constraint_attributes(annotation, source) {
                 if !mapping.constraints.contains(&name) {
                     mapping.constraints.push(name);
@@ -173,6 +183,8 @@ pub(crate) fn annotation_arguments(
         paths.extend(path_list(values[0], source, scope, enclosing)?);
         return Ok((paths, methods));
     }
+    let mut value_paths = None;
+    let mut path_paths = None;
     for pair in values {
         if pair.kind() != "element_value_pair" {
             return Err(format!("unsupported annotation argument ({})", pair.kind()));
@@ -187,10 +199,22 @@ pub(crate) fn annotation_arguments(
                 .ok_or_else(|| missing(pair, "annotation value"))?,
         );
         match key {
-            "value" | "path" => paths.extend(path_list(value, source, scope, enclosing)?),
+            "value" => value_paths = Some(path_list(value, source, scope, enclosing)?),
+            "path" => path_paths = Some(path_list(value, source, scope, enclosing)?),
             "method" => methods.extend(method_list(value, source)?),
             _ => {}
         }
+    }
+    match (value_paths, path_paths) {
+        (Some(left), Some(right)) if left == right => paths.extend(left),
+        (Some(_), Some(_)) => {
+            return Err(
+                "RequestMapping `value` and `path` differ; Spring treats them as @AliasFor"
+                    .into(),
+            );
+        }
+        (Some(left), None) | (None, Some(left)) => paths.extend(left),
+        (None, None) => {}
     }
     Ok((paths, methods))
 }
@@ -208,11 +232,69 @@ fn constraint_attributes(annotation: Node, source: &str) -> Vec<String> {
             continue;
         };
         let name = node_text(key, source);
-        if matches!(name, "params" | "headers") && !found.iter().any(|seen| seen == name) {
-            found.push(name.to_owned());
+        match name {
+            "params" if !found.iter().any(|seen| seen == name) => {
+                found.push(name.to_owned());
+            }
+            "headers" if !found.iter().any(|seen| seen == name) => {
+                // Content-Type / Accept are folded into consumes/produces like Spring.
+                // Only warn when other header conditions remain.
+                let expressions = header_expressions(annotation, source);
+                if expressions.iter().any(|expression| {
+                    let lower = expression.to_ascii_lowercase();
+                    !lower.starts_with("content-type") && !lower.starts_with("accept")
+                }) {
+                    found.push(name.to_owned());
+                }
+            }
+            _ => {}
         }
     }
     found
+}
+
+fn header_expressions(annotation: Node, source: &str) -> Vec<String> {
+    let Some(args) = annotation.child_by_field_name("arguments") else {
+        return Vec::new();
+    };
+    for (_, child) in children(args) {
+        if child.kind() != "element_value_pair" {
+            continue;
+        }
+        let Some(key) = child.child_by_field_name("key") else {
+            continue;
+        };
+        if node_text(key, source) != "headers" {
+            continue;
+        }
+        let Some(value) = child.child_by_field_name("value") else {
+            continue;
+        };
+        let value = visible(value);
+        if value.kind() == "element_value_array_initializer" {
+            return children(value)
+                .into_iter()
+                .map(|(_, item)| item)
+                .filter(|item| item.is_named())
+                .map(|item| unquote_annotation(node_text(visible(item), source)))
+                .collect();
+        }
+        return vec![unquote_annotation(node_text(value, source))];
+    }
+    Vec::new()
+}
+
+fn unquote_annotation(text: &str) -> String {
+    let text = text.trim();
+    if text.len() >= 2 {
+        let bytes = text.as_bytes();
+        if (bytes[0] == b'"' && bytes[text.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[text.len() - 1] == b'\'')
+        {
+            return text[1..text.len() - 1].to_owned();
+        }
+    }
+    text.to_owned()
 }
 
 fn path_list(

@@ -160,6 +160,11 @@ public final class SpringOracle {
 				{"/*.do", "/*.jsp"},
 				{"/spring/*/test", "/other"},
 				{"/{x}.{y}", "/a.b"},
+				{"/t?st", "/test"},
+				{"/t?st", "/toast"},
+				{"/customer?", "/customers"},
+				{"/customer?", "/customer"},
+				{"/*.h?ml", "/hotel.html"},
 		};
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (String[] pair : cases) {
@@ -232,6 +237,10 @@ public final class SpringOracle {
 		rows.add(mediaRow(new String[] {"application/xml", "text/xml"}, new String[] {"application/json"}, "produces"));
 		rows.add(mediaRow(new String[] {"text/plain;charset=UTF-8"}, new String[] {}, "produces"));
 		rows.add(mediaRow(new String[] {"application/json"}, new String[] {"text/plain;charset=UTF-8"}, "produces"));
+		rows.add(mediaRow(new String[] {"!application/json"}, new String[] {}, "consumes"));
+		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {"!application/xml"}, "consumes"));
+		rows.add(mediaRow(new String[] {"application/xml", "!application/json"}, new String[] {}, "consumes"));
+		rows.add(mediaRow(new String[] {}, new String[] {"!text/plain", "application/json"}, "produces"));
 		return rows;
 	}
 
@@ -265,6 +274,16 @@ public final class SpringOracle {
 		headersRow.put("kind", "headers");
 		headersRow.put("combined", headers.getExpressions().stream().map(Object::toString).toList());
 		rows.add(headersRow);
+		ParamsRequestCondition expr = new ParamsRequestCondition("a=1", "b!=2", "!debug");
+		Map<String, Object> exprRow = new LinkedHashMap<>();
+		exprRow.put("kind", "params-expr");
+		exprRow.put("combined", expr.getExpressions().stream().map(Object::toString).toList());
+		rows.add(exprRow);
+		HeadersRequestCondition headerExpr = new HeadersRequestCondition("X-Tenant=acme", "Accept=text/plain");
+		Map<String, Object> headerExprRow = new LinkedHashMap<>();
+		headerExprRow.put("kind", "headers-expr");
+		headerExprRow.put("combined", headerExpr.getExpressions().stream().map(Object::toString).toList());
+		rows.add(headerExprRow);
 		return rows;
 	}
 
@@ -546,6 +565,51 @@ public final class SpringOracle {
 		@Bean
 		CombineControllers.FormUrlEncoded formUrlEncoded() {
 			return new CombineControllers.FormUrlEncoded();
+		}
+
+		@Bean
+		CombineControllers.HeaderContentType headerContentType() {
+			return new CombineControllers.HeaderContentType();
+		}
+
+		@Bean
+		CombineControllers.HeaderAcceptContentType headerAcceptContentType() {
+			return new CombineControllers.HeaderAcceptContentType();
+		}
+
+		@Bean
+		CombineControllers.HeaderMixed headerMixed() {
+			return new CombineControllers.HeaderMixed();
+		}
+
+		@Bean
+		CombineControllers.MultiConsumes multiConsumes() {
+			return new CombineControllers.MultiConsumes();
+		}
+
+		@Bean
+		CombineControllers.PathVarMismatch pathVarMismatch() {
+			return new CombineControllers.PathVarMismatch();
+		}
+
+		@Bean
+		CombineControllers.StackedMappingMedia stackedMappingMedia() {
+			return new CombineControllers.StackedMappingMedia();
+		}
+
+		@Bean
+		CombineControllers.NegatedConsumes negatedConsumes() {
+			return new CombineControllers.NegatedConsumes();
+		}
+
+		@Bean
+		CombineControllers.AliasForSame aliasForSame() {
+			return new CombineControllers.AliasForSame();
+		}
+
+		@Bean
+		CombineControllers.ItemsController itemsController() {
+			return new CombineControllers.ItemsController();
 		}
 	}
 }

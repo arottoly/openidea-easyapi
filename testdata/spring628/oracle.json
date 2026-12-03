@@ -490,6 +490,31 @@
     "methodPath" : "/a.b",
     "ok" : true,
     "path" : "/{x}.{y}/a.b"
+  }, {
+    "classPath" : "/t?st",
+    "methodPath" : "/test",
+    "ok" : true,
+    "path" : "/test"
+  }, {
+    "classPath" : "/t?st",
+    "methodPath" : "/toast",
+    "ok" : true,
+    "path" : "/t?st/toast"
+  }, {
+    "classPath" : "/customer?",
+    "methodPath" : "/customers",
+    "ok" : true,
+    "path" : "/customers"
+  }, {
+    "classPath" : "/customer?",
+    "methodPath" : "/customer",
+    "ok" : true,
+    "path" : "/customer?/customer"
+  }, {
+    "classPath" : "/*.h?ml",
+    "methodPath" : "/hotel.html",
+    "ok" : true,
+    "path" : "/hotel.html"
   } ],
   "methodCombines" : [ {
     "classMethods" : [ ],
@@ -786,6 +811,26 @@
     "class" : [ "application/json" ],
     "method" : [ "text/plain;charset=UTF-8" ],
     "combined" : [ "text/plain;charset=UTF-8" ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "!application/json" ],
+    "method" : [ ],
+    "combined" : [ ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "application/xml" ],
+    "method" : [ "!application/xml" ],
+    "combined" : [ ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "application/xml", "!application/json" ],
+    "method" : [ ],
+    "combined" : [ "application/xml" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ ],
+    "method" : [ "!text/plain", "application/json" ],
+    "combined" : [ "application/json" ]
   } ],
   "constraintCombines" : [ {
     "kind" : "params",
@@ -793,6 +838,12 @@
   }, {
     "kind" : "headers",
     "combined" : [ "X-Tenant", "X-Trace" ]
+  }, {
+    "kind" : "params-expr",
+    "combined" : [ "a=1", "b!=2", "!debug" ]
+  }, {
+    "kind" : "headers-expr",
+    "combined" : [ "X-Tenant=acme" ]
   } ],
   "requestMappingInfos" : [ {
     "name" : "inherited-post",
@@ -924,6 +975,15 @@
     "headers" : [ ]
   } ],
   "handlerMappings" : [ {
+    "controller" : "AliasForSame",
+    "handler" : "same",
+    "paths" : [ "/same" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "CatchAllPrefix",
     "handler" : "rooms",
     "paths" : [ "/hotels/booking/rooms" ],
@@ -1131,10 +1191,46 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "HeaderAcceptContentType",
+    "handler" : "x",
+    "paths" : [ "/both/x" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "text/plain" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "HeaderContentType",
+    "handler" : "x",
+    "paths" : [ "/hdr/x" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "HeaderMixed",
+    "handler" : "x",
+    "paths" : [ "/mix/x" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/json" ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ "X-Tenant" ]
+  }, {
     "controller" : "InheritedPost",
     "handler" : "ping",
     "paths" : [ "/hooks/ping" ],
     "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ItemsController",
+    "handler" : "items",
+    "paths" : [ "/iface/items" ],
+    "methods" : [ "GET" ],
     "consumes" : [ ],
     "produces" : [ ],
     "params" : [ ],
@@ -1185,6 +1281,15 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "MultiConsumes",
+    "handler" : "all",
+    "paths" : [ "/mc/all" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml", "application/json" ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "MultiProduces",
     "handler" : "all",
     "paths" : [ "/multi/all" ],
@@ -1207,6 +1312,15 @@
     "handler" : "page",
     "paths" : [ "/mvc/page" ],
     "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "NegatedConsumes",
+    "handler" : "x",
+    "paths" : [ "/x" ],
+    "methods" : [ "POST" ],
     "consumes" : [ ],
     "produces" : [ ],
     "params" : [ ],
@@ -1239,6 +1353,15 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "PathVarMismatch",
+    "handler" : "one",
+    "paths" : [ "/users/{id}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "RegexAndRemainder",
     "handler" : "digits",
     "paths" : [ "/files/{id:[0-9]+}" ],
@@ -1263,6 +1386,15 @@
     "methods" : [ "GET" ],
     "consumes" : [ ],
     "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "StackedMappingMedia",
+    "handler" : "both",
+    "paths" : [ "/y" ],
+    "methods" : [ ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "text/plain" ],
     "params" : [ ],
     "headers" : [ ]
   }, {

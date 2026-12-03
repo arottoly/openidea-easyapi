@@ -147,7 +147,11 @@ fn media_combine_matches_spring_framework_6_2_8() {
         let class = string_list(&row["class"]);
         let method = string_list(&row["method"]);
         let expected = string_list(&row["combined"]);
-        let actual = listed(&method, &class).to_vec();
+        let actual: Vec<String> = listed(&method, &class)
+            .iter()
+            .filter(|media| !media.starts_with('!'))
+            .cloned()
+            .collect();
         if actual != expected {
             failures.push(format!(
                 "{kind} {class:?} + {method:?}: spring={expected:?} easyapi={actual:?}"
@@ -263,6 +267,22 @@ fn handler_mappings_match_spring_framework_6_2_8() {
                         "{controller}.{handler} expected form/multipart body_content for {expected:?}"
                     ));
                 }
+            } else if spring_consumes.len() > 1 && !body_content.is_empty() {
+                if body_content.as_str() != spring_consumes[0] {
+                    failures.push(format!(
+                        "{controller}.{handler} first consumes: spring={:?} easyapi={body_content:?}",
+                        spring_consumes[0]
+                    ));
+                }
+                if !api
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("multiple consumes"))
+                {
+                    failures.push(format!(
+                        "{controller}.{handler} expected a multiple consumes warning for {spring_consumes:?}"
+                    ));
+                }
             }
             let spring_produces = string_list(&row["produces"]);
             if spring_produces.len() == 1 {
@@ -310,6 +330,16 @@ fn handler_mappings_match_spring_framework_6_2_8() {
                 failures.push(format!(
                     "{controller}.{handler} expected a headers warning for {:?}",
                     string_list(&row["headers"])
+                ));
+            }
+            if controller == "PathVarMismatch"
+                && !api
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("@PathVariable") && warning.contains("does not match"))
+            {
+                failures.push(format!(
+                    "{controller}.{handler} expected a PathVariable name mismatch warning"
                 ));
             }
         }

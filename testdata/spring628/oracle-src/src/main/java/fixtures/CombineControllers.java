@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -349,6 +350,94 @@ public final class CombineControllers {
 	public static class FormUrlEncoded {
 		@PostMapping("/submit")
 		public String submit() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/hdr", headers = "Content-Type=application/xml")
+	public static class HeaderContentType {
+		@PostMapping("/x")
+		public String x(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	@RequestMapping(
+			path = "/both",
+			headers = {"Content-Type=application/xml", "Accept=text/plain"})
+	public static class HeaderAcceptContentType {
+		@PostMapping("/x")
+		public String x(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	@RequestMapping(
+			path = "/mix",
+			headers = {"Content-Type=application/json", "X-Tenant"})
+	public static class HeaderMixed {
+		@PostMapping("/x")
+		public String x(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/mc", consumes = {MediaType.APPLICATION_XML_VALUE, MediaType.APPLICATION_JSON_VALUE})
+	public static class MultiConsumes {
+		@PostMapping("/all")
+		public String all(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	@RequestMapping("/users")
+	public static class PathVarMismatch {
+		@GetMapping("/{id}")
+		public String one(@PathVariable("userId") String userId) {
+			return userId;
+		}
+	}
+
+	@RestController
+	public static class StackedMappingMedia {
+		@GetMapping("/x")
+		@RequestMapping(path = "/y", consumes = "application/xml", produces = "text/plain")
+		public String both(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	public static class NegatedConsumes {
+		@PostMapping(path = "/x", consumes = "!application/json")
+		public String x(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	public static class AliasForSame {
+		@RequestMapping(value = "/same", path = "/same", method = RequestMethod.GET)
+		public String same() {
+			return "ok";
+		}
+	}
+
+	@RequestMapping("/iface")
+	public interface ItemApi {
+		@GetMapping("/items")
+		String items();
+	}
+
+	@RestController
+	public static class ItemsController implements ItemApi {
+		@Override
+		public String items() {
 			return "ok";
 		}
 	}

@@ -235,6 +235,14 @@ fn glob_match(pattern: &str, text: &str) -> bool {
         }
         return glob_match(pattern, chars.as_str());
     }
+    // Spring PathPattern `?` matches exactly one character.
+    if let Some(rest) = pattern.strip_prefix('?') {
+        let mut chars = text.chars();
+        if chars.next().is_none() {
+            return false;
+        }
+        return glob_match(rest, chars.as_str());
+    }
     if pattern.is_empty() {
         return text.is_empty();
     }
@@ -480,6 +488,11 @@ mod tests {
             combine_paths("/*.html", "/other/hotel.html").unwrap_err(),
             "cannot combine patterns: /*.html and /other/hotel.html"
         );
+        assert_eq!(path("/t?st", "/test"), "/test");
+        assert_eq!(path("/t?st", "/toast"), "/t?st/toast");
+        assert_eq!(path("/customer?", "/customers"), "/customers");
+        assert_eq!(path("/customer?", "/customer"), "/customer?/customer");
+        assert_eq!(path("/*.h?ml", "/hotel.html"), "/hotel.html");
     }
 
     #[test]
