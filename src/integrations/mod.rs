@@ -28,6 +28,7 @@ pub fn upload_apifox_with(
             "Set apifox.projectId in .easy-api.yaml or the apifoxProjectId setting.".into(),
         );
     }
+    crate::config::check_project_id(project_id)?;
     require_secret(secret_name)?;
     if !host::secret_is_set(secret_name) {
         let Some(token) = host::input("Apifox access token", None)? else {
@@ -83,6 +84,7 @@ pub fn upload_yapi_with(
     if server.is_empty() {
         return Err("Set yapi.server in .easy-api.yaml or the yapiServer setting.".into());
     }
+    crate::config::check_http_base("yapi.server", server.trim())?;
     require_secret(secret_name)?;
     let Some(token) = host::input("YApi project token", None)? else {
         return Ok(String::new());
@@ -161,15 +163,9 @@ fn remember_link(api: &ApiFile, body: &str, request_body: &str) {
         return;
     };
     for operation in &api.operations {
-        let verb = operation
-            .http_methods
-            .first()
-            .map(crate::model::HttpMethod::as_str)
-            .unwrap_or("GET");
-        let Some(path) = operation.paths.first() else {
-            continue;
-        };
-        let _ = host::storage::set(&format!("easyapi.link:{verb} {path}"), &url);
+        for (verb, path) in crate::export::blocks(operation) {
+            let _ = host::storage::set(&format!("easyapi.link:{} {path}", verb.as_str()), &url);
+        }
     }
 }
 

@@ -53,12 +53,21 @@ fn normalize_prefix(context: &str) -> String {
 }
 
 pub fn signature(operation: &Operation) -> String {
-    let verb = operation
-        .http_methods
-        .first()
-        .map(HttpMethod::as_str)
-        .unwrap_or("*");
-    let path = operation.paths.first().map(String::as_str).unwrap_or("/");
+    let verb = if operation.http_methods.is_empty() {
+        "*".to_owned()
+    } else {
+        operation
+            .http_methods
+            .iter()
+            .map(HttpMethod::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let path = if operation.paths.is_empty() {
+        "/".to_owned()
+    } else {
+        operation.paths.join(", ")
+    };
     let mut out = format!("{verb} {path}\n\n{}", operation.summary);
     if !operation.description.is_empty() {
         out.push_str("\n\n");
@@ -273,6 +282,7 @@ pub fn diagnostic_level(message: &str) -> Level {
         || lower.contains("could not be resolved")
         || lower.contains("refers to itself") && lower.contains("constant")
         || lower.contains("syntax error")
+        || lower.contains("was not applied")
     {
         Level::Error
     } else if lower.contains("unresolved")

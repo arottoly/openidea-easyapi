@@ -172,6 +172,29 @@ pub fn call_target(operation: &Operation, api: &ApiFile) -> (String, String) {
     (verb.as_str().to_owned(), url)
 }
 
+/// Tells the user when Call API sent one verb of a mapping that has several.
+pub fn call_note(operation: &Operation, verb: &str) -> String {
+    let others: Vec<&str> = operation
+        .http_methods
+        .iter()
+        .map(HttpMethod::as_str)
+        .filter(|method| *method != verb)
+        .collect();
+    if others.is_empty() && operation.paths.len() <= 1 {
+        return String::new();
+    }
+    let mut note = format!("Called {verb} only.");
+    if !others.is_empty() {
+        note.push_str(" Not called: ");
+        note.push_str(&others.join(", "));
+        note.push('.');
+    }
+    if operation.paths.len() > 1 {
+        note.push_str(" Other paths on this method were not called.");
+    }
+    note
+}
+
 /// Body schema, or a JSON object of the query parameters when there is no body.
 pub fn request_schema(operation: &Operation) -> Option<Schema> {
     if operation.body.is_some() {

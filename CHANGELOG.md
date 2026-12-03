@@ -10,6 +10,11 @@
 - `Optional` 查询参数不再被展开成名为 Optional 的参数，并且不是必填。`@RequestBody(required = false)` 在 OpenAPI 里也不是必填。`HttpEntity` / `RequestEntity` 作为请求体，而不是查询对象。
 - 实现类只覆盖同名方法中的一个重载时，接口上其余重载的映射仍会保留。`HttpHeaders`、`HttpMethod`、`MultipartHttpServletRequest` 这类注入参数不再变成查询参数。
 - Postman 会为每个动词和每条路径各写一条请求，不再只保留第一个。同一路径上重复的动词会写进 OpenAPI 的诊断，避免后一条静默覆盖前一条。
+- 同名重载不再共用一个 `operationId`。导出时的选择按条目而不是按 `类.方法`，不会一次选中所有同名方法。
+- 复制签名会列出全部动词和路径。调用接口时如果还有别的动词，结果里会写明没有发送哪些。
+- `.easy-api.yaml` 里引号中的 `#` 不再被当成注释。带 BOM 的文件可以解析。项目 ID、YApi 地址和请求头里的换行、斜杠或用户信息会被拒绝。配置解析失败时会警告，并且阻止上传，不再静默退回默认值。
+- `com.target` 这种包名不再被当成 Maven 的 `target/classes` 输出。Feign 的 `*Client.java` 会进入端点列表，并标成 Feign。
+- 发布脚本用安装后的 `openidea-plugin` 绝对路径打包，发行说明不再带上 YAML 缩进。
 
 ## 0.3.1
 

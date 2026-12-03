@@ -2,9 +2,9 @@
 
 use crate::config::{self, Config};
 use crate::export::{
-    call_target, curl, http_request, json_schema, markdown, markdown_table, openapi_json,
-    openapi_yaml, postman_collection, rendered_example, request_schema, sample_text_of, typescript,
-    xml_example, yaml_example,
+    call_note, call_target, curl, http_request, json_schema, markdown, markdown_table,
+    openapi_json, openapi_yaml, postman_collection, rendered_example, request_schema,
+    sample_text_of, typescript, xml_example, yaml_example,
 };
 use crate::integrations::{upload_apifox, upload_yapi};
 use crate::java::analyze;
@@ -104,7 +104,12 @@ pub fn endpoints(ctx: &Invocation) -> Result<Vec<Endpoint>, Error> {
     };
     let config = load_config(ctx);
     let mut paths = Vec::new();
-    for glob in ["**/*Controller.java", "**/*Resource.java", "**/*Api.java"] {
+    for glob in [
+        "**/*Controller.java",
+        "**/*Resource.java",
+        "**/*Api.java",
+        "**/*Client.java",
+    ] {
         if let Ok(found) = project.find_files(glob, 500) {
             paths.extend(found);
         }
@@ -143,7 +148,11 @@ pub fn endpoints(ctx: &Invocation) -> Result<Vec<Endpoint>, Error> {
                     listed.push(Endpoint {
                         method: method.clone(),
                         path: path.clone(),
-                        framework: "Spring MVC".into(),
+                        framework: if operation.outbound {
+                            "Feign".into()
+                        } else {
+                            "Spring MVC".into()
+                        },
                         handler: Some(operation.id.clone()),
                         location: Location {
                             path: operation.file.clone(),
@@ -390,12 +399,19 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         }
         request.body = Some(rendered_example(body, &api).0.into_bytes());
     }
+    crate::config::check_call_url(&url)?;
+    let note = call_note(operation, &verb);
+    let note = if note.is_empty() {
+        String::new()
+    } else {
+        format!("\n{note}")
+    };
     match host::fetch(&request) {
         Ok(response) => host::notify(
             NotificationLevel::Info,
             "Call API",
             &format!(
-                "{verb} {url}\n{} {}",
+                "{verb} {url}\n{} {}{note}",
                 response.status,
                 response.text().chars().take(240).collect::<String>()
             ),
@@ -403,7 +419,7 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         Err(error) => host::notify(
             NotificationLevel::Warning,
             "Call API",
-            &format!("{verb} {url}\n{error}\n\nThe HTTP request is open in an editor tab."),
+            &format!("{verb} {url}\n{error}\n\nThe HTTP request is open in an editor tab.{note}"),
         ),
     }
     Ok(Some(http))
@@ -451,6 +467,7 @@ fn upload(ctx: &Invocation, apifox: bool) -> Result<Option<String>, Error> {
     if api.operations.is_empty() {
         return Ok(None);
     }
+    refuse_blocked(&api)?;
     api.server = config.server.clone();
     let message = if apifox {
         upload_apifox(&api, &config.apifox_project_id, &config.apifox_overwrite)?
@@ -475,7 +492,12 @@ fn parse_selection(ctx: &Invocation) -> Result<ApiFile, Error> {
     for source in &sources {
         let mut load = |name: &str| load_types(ctx, name);
         match analyze(&source.path, &source.text, source.caret, &config, &mut load) {
-            Ok(api) => combined = Some(merge(combined, api)),
+            Ok(mut api) => {
+                if !config.load_error.is_empty() && !api.warnings.contains(&config.load_error) {
+                    api.warnings.insert(0, config.load_error.clone());
+                }
+                combined = Some(merge(combined, api));
+            }
             Err(error) => errors.push(error),
         }
     }
@@ -488,12 +510,17 @@ fn parse_selection(ctx: &Invocation) -> Result<ApiFile, Error> {
             }
             Ok(api)
         }
-        _ => Err(if errors.len() == 1 {
-            errors.remove(0)
-        } else {
-            errors.join("\n")
+        _ => {
+            let mut message = if errors.len() == 1 {
+                errors.remove(0)
+            } else {
+                errors.join("\n")
+            };
+            if !config.load_error.is_empty() {
+                message = format!("{}\n{message}", config.load_error);
+            }
+            Err(message.into())
         }
-        .into()),
     }
 }
 
@@ -596,9 +623,10 @@ fn choose(operations: &[Operation], confirm_first: bool) -> Result<Vec<Operation
     let chosen = if operations.len() > 1 {
         let items: Vec<PickItem> = operations
             .iter()
-            .map(|operation| {
-                PickItem::new(&operation.id, &operation.urls.join(", "))
-                    .description(&operation.file)
+            .enumerate()
+            .map(|(index, operation)| {
+                PickItem::new(&index.to_string(), &operation.urls.join(", "))
+                    .description(&format!("{} ({})", operation.file, operation.id))
             })
             .collect();
         let Some(keys) = host::pick_many("Select APIs", &items)? else {
@@ -606,8 +634,9 @@ fn choose(operations: &[Operation], confirm_first: bool) -> Result<Vec<Operation
         };
         operations
             .iter()
-            .filter(|operation| keys.iter().any(|key| key == &operation.id))
-            .cloned()
+            .enumerate()
+            .filter(|(index, _)| keys.iter().any(|key| key == &index.to_string()))
+            .map(|(_, operation)| operation.clone())
             .collect()
     } else {
         operations.to_vec()
@@ -635,12 +664,14 @@ fn one(api: &ApiFile, _request: bool) -> Result<Option<&Operation>, Error> {
     let items: Vec<PickItem> = api
         .operations
         .iter()
-        .map(|operation| PickItem::new(&operation.id, &operation.urls.join(", ")))
+        .enumerate()
+        .map(|(index, operation)| PickItem::new(&index.to_string(), &operation.urls.join(", ")))
         .collect();
     let Some(key) = host::pick("Select an API", &items)? else {
         return Ok(None);
     };
-    Ok(api.operations.iter().find(|operation| operation.id == key))
+    let index = key.parse::<usize>().unwrap_or(usize::MAX);
+    Ok(api.operations.get(index))
 }
 
 fn deliver_copy(title: &str, copied: &str, warnings: &[String]) -> Result<(), Error> {
@@ -662,15 +693,25 @@ pub(crate) fn load_config(ctx: &Invocation) -> Config {
     if let Some(project) = ctx.project()
         && let Ok(root) = project.root()
         && let Ok(text) = project.read_file(&format!("{root}/.easy-api.yaml"))
-        && let Ok(parsed) = config::parse_yaml(&text)
     {
-        config = parsed;
+        match config::parse_yaml(&text) {
+            Ok(parsed) => config = parsed,
+            Err(error) => {
+                config.load_error = format!(".easy-api.yaml was not applied: {error}");
+            }
+        }
     }
     if !config.server_set
         && let Some(value) = host::setting_string("serverBaseUrl")
         && !value.is_empty()
     {
-        config.server = value;
+        match config::check_http_base("serverBaseUrl", value.trim()) {
+            Ok(()) => config.server = value.trim().to_owned(),
+            Err(error) => note_config(
+                &mut config,
+                &format!("serverBaseUrl was not applied: {error}"),
+            ),
+        }
     }
     if !config.title_set
         && let Some(value) = host::setting_string("docTitle")
@@ -682,22 +723,41 @@ pub(crate) fn load_config(ctx: &Invocation) -> Config {
         && let Some(value) = host::setting_string("apifoxProjectId")
         && !value.is_empty()
     {
-        config.apifox_project_id = value;
+        match config::check_project_id(value.trim()) {
+            Ok(()) => config.apifox_project_id = value.trim().to_owned(),
+            Err(error) => note_config(
+                &mut config,
+                &format!("apifoxProjectId was not applied: {error}"),
+            ),
+        }
     }
     if !config.yapi_server_set
         && let Some(value) = host::setting_string("yapiServer")
         && !value.is_empty()
     {
-        config.yapi_server = value;
+        let value = value.trim().trim_end_matches('/');
+        match config::check_http_base("yapiServer", value) {
+            Ok(()) => config.yapi_server = value.to_owned(),
+            Err(error) => note_config(&mut config, &format!("yapiServer was not applied: {error}")),
+        }
     }
     config
+}
+
+fn note_config(config: &mut Config, message: &str) {
+    if config.load_error.is_empty() {
+        config.load_error = message.to_owned();
+    }
 }
 
 fn load_types(ctx: &Invocation, simple: &str) -> Vec<(String, String)> {
     let Some(project) = ctx.project() else {
         return Vec::new();
     };
-    let Ok(paths) = project.find_files(&format!("**/{simple}.java"), 20) else {
+    let Some(pattern) = java_type_glob(simple) else {
+        return Vec::new();
+    };
+    let Ok(paths) = project.find_files(&pattern, 20) else {
         return Vec::new();
     };
     paths
@@ -707,8 +767,37 @@ fn load_types(ctx: &Invocation, simple: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn java_type_glob(simple: &str) -> Option<String> {
+    if !simple.is_empty()
+        && simple
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+    {
+        Some(format!("**/{simple}.java"))
+    } else {
+        None
+    }
+}
+
 fn is_generated(path: &str) -> bool {
-    path.contains("/target/") || path.contains("/build/")
+    let path = path.replace('\\', "/");
+    [
+        "/target/classes/",
+        "/target/test-classes/",
+        "/target/generated-sources/",
+        "/target/generated-test-sources/",
+        "/target/generated/",
+        "/target/kapt/",
+        "/build/classes/",
+        "/build/generated/",
+        "/build/tmp/",
+        "/out/production/",
+        "/out/test/",
+        "/bin/main/",
+        "/bin/test/",
+    ]
+    .iter()
+    .any(|marker| path.contains(marker))
 }
 
 enum Render {
@@ -809,23 +898,33 @@ fn open_remote(ctx: &Invocation) -> Result<Option<String>, Error> {
     let Some(operation) = one(&api, false)? else {
         return Ok(None);
     };
-    let verb = operation
-        .http_methods
-        .first()
-        .map(crate::model::HttpMethod::as_str)
-        .unwrap_or("GET");
-    let Some(path) = operation.paths.first() else {
-        return Err("This API has no path to open.".into());
+    let verbs: Vec<String> = if operation.http_methods.is_empty() {
+        vec!["GET".into()]
+    } else {
+        operation
+            .http_methods
+            .iter()
+            .map(|method| method.as_str().to_owned())
+            .collect()
     };
-    let key = format!("easyapi.link:{verb} {path}");
-    let Some(url) = host::storage::get(&key)? else {
-        return Err("Upload this API first. EasyApi only opens a URL the platform returned; it does not guess one.".into());
+    let paths = if operation.paths.is_empty() {
+        vec!["/".to_owned()]
+    } else {
+        operation.paths.clone()
     };
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("The saved remote link is not an http(s) URL.".into());
+    for verb in &verbs {
+        for path in &paths {
+            let Some(url) = host::storage::get(&format!("easyapi.link:{verb} {path}"))? else {
+                continue;
+            };
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("The saved remote link is not an http(s) URL.".into());
+            }
+            host::open_url(&url)?;
+            return Ok(Some(url));
+        }
     }
-    host::open_url(&url)?;
-    Ok(Some(url))
+    Err("Upload this API first. EasyApi only opens a URL the platform returned; it does not guess one.".into())
 }
 
 fn repeat_last(ctx: &Invocation) -> Result<Option<String>, Error> {
@@ -863,6 +962,22 @@ fn upload_default(ctx: &Invocation) -> Result<Option<String>, Error> {
     upload_grouped(ctx, api, &config, None)
 }
 
+fn refuse_blocked(api: &ApiFile) -> Result<(), Error> {
+    if !crate::present::blocks_upload(api) {
+        return Ok(());
+    }
+    let error = api
+        .warnings
+        .iter()
+        .find(|warning| crate::present::diagnostic_level(warning) == crate::present::Level::Error)
+        .map(String::as_str)
+        .unwrap_or("see Inspect API");
+    Err(format!(
+        "Upload is blocked because a parsed endpoint has an error. Run Inspect API. {error}"
+    )
+    .into())
+}
+
 fn upload_grouped(
     ctx: &Invocation,
     mut api: ApiFile,
@@ -870,12 +985,7 @@ fn upload_grouped(
     platform: Option<&str>,
 ) -> Result<Option<String>, Error> {
     let _ = ctx;
-    if crate::present::blocks_upload(&api) {
-        return Err(
-            "Upload is blocked because a parsed endpoint has an error. Run Inspect API. A path that failed to parse is not uploaded by ignoring the warning."
-                .into(),
-        );
-    }
+    refuse_blocked(&api)?;
     let skipped = api
         .operations
         .iter()
@@ -1137,6 +1247,78 @@ mod tests {
             }
         }
         assert!(seen >= 8, "expected the Java fixtures, found {seen}");
+    }
+
+    #[test]
+    fn generated_output_is_not_a_package_named_target() {
+        assert!(is_generated(
+            "/repo/app/target/classes/com/example/OrdersController.java"
+        ));
+        assert!(is_generated(
+            r"C:\repo\app\build\generated\com\example\OrdersController.java"
+        ));
+        assert!(!is_generated(
+            "/repo/app/src/main/java/com/target/OrdersController.java"
+        ));
+        assert!(java_type_glob("UserVO").is_some());
+        assert!(java_type_glob("*").is_none());
+        assert!(java_type_glob("../Secret").is_none());
+    }
+
+    #[test]
+    fn a_broken_config_blocks_upload_and_a_pick_selects_one_overload() {
+        let host = MockHost::install();
+        host.add_file(
+            "/project/.easy-api.yaml",
+            "apifox:\n  projectId: \"42/../9\"\n",
+        );
+        host.add_file(
+            "/project/src/main/java/com/target/KeepController.java",
+            "package com.target;\nimport org.springframework.web.bind.annotation.*;\n@RestController\nclass KeepController {\n    @GetMapping(\"/keep\")\n    void keep() {}\n}\n",
+        );
+        host.add_file(
+            "/project/target/classes/com/example/SkipController.java",
+            "package com.example;\nimport org.springframework.web.bind.annotation.*;\n@RestController\nclass SkipController {\n    @GetMapping(\"/skip\")\n    void skip() {}\n}\n",
+        );
+        host.add_file(
+            "/project/src/main/java/com/example/UserClient.java",
+            "package com.example;\nimport org.springframework.web.bind.annotation.*;\nimport org.springframework.cloud.openfeign.FeignClient;\n@FeignClient(name = \"users\", path = \"/api\")\ninterface UserClient {\n    @GetMapping(\"/users\")\n    String get();\n}\n",
+        );
+        let listed = endpoints(&host.invocation()).unwrap();
+        let paths: Vec<_> = listed.iter().map(|item| item.path.clone()).collect();
+        assert!(paths.iter().any(|path| path == "/keep"), "{paths:?}");
+        assert!(!paths.iter().any(|path| path == "/skip"), "{paths:?}");
+        assert!(
+            listed.iter().any(|item| item.framework == "Feign"),
+            "{listed:?}"
+        );
+        let source = "\
+import org.springframework.web.bind.annotation.*;
+@RestController
+class Orders {
+    @GetMapping(\"/a\")
+    void list() {}
+    @GetMapping(\"/b\")
+    void list(@RequestParam String id) {}
+}
+";
+        host.open_editor("/project/src/Orders.java", "java", source, &[(1, 6, 1, 6)]);
+        host.answer_next_prompt(Some(&["0"]));
+        host.answer_next_prompt(Some(&["ok"]));
+        let json = run("export-openapi-json", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        assert!(json.contains("\"/a\""), "{json}");
+        assert!(!json.contains("\"/b\""), "{json}");
+        let note = host.notifications().last().unwrap().body.clone();
+        assert!(note.contains("was not applied"), "{note}");
+        host.answer_next_prompt(Some(&["0"]));
+        host.answer_next_prompt(Some(&["ok"]));
+        let blocked = run("upload-apifox", &host.invocation(), None).unwrap_err();
+        assert!(
+            blocked.to_string().contains("Upload is blocked"),
+            "{blocked}"
+        );
     }
 
     #[test]

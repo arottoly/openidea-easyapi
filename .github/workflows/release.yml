@@ -89,12 +89,13 @@ jobs:
           fi
           umask 077
           printf '%s\n' "$OPENIDEA_SIGNING_KEY" > "$RUNNER_TEMP/publisher.key"
-          openidea-plugin build
-          openidea-plugin pack . --key "$RUNNER_TEMP/publisher.key" --publisher arottoly --out "$PACKAGE"
-          openidea-plugin check "$PACKAGE"
+          cli="$HOME/.local/bin/openidea-plugin"
+          "$cli" build
+          "$cli" pack . --key "$RUNNER_TEMP/publisher.key" --publisher arottoly --out "$PACKAGE"
+          "$cli" check "$PACKAGE"
           mkdir -p "$RUNNER_TEMP/index-in"
           cp "$PACKAGE" "$RUNNER_TEMP/index-in/"
-          openidea-plugin index "$RUNNER_TEMP/index-in" \
+          "$cli" index "$RUNNER_TEMP/index-in" \
             --publisher arottoly --name arotto --key "$RUNNER_TEMP/publisher.key" \
             --out "$RUNNER_TEMP/index.json"
           rm -f "$RUNNER_TEMP/publisher.key"
@@ -106,26 +107,26 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(cut -d' ' -f1 SHA256SUMS)"
-          cat > "$RUNNER_TEMP/notes.md" <<EOF
-          ## EasyApi ${VERSION}
-
-          OpenIDEA 0.1.56 (plugin API 1.19). Plugin id: arottoly.easyapi.
-
-          Install from disk with ${PACKAGE}, or from Settings › Plugins after the community marketplace listing for this version is merged.
-
-          ### Checksum
-
-          ${sha}  ${PACKAGE}
-
-          ### Known limits
-
-          - Context menus have one submenu level, so export and copy actions are separate commands.
-          - YApi's import API puts the token in the form body. OpenIDEA substitutes secrets in headers only, so each YApi upload asks for the token again.
-          - Declared secret names are fixed: apifox-token, yapi-token, apifox-admin, yapi-student, yapi-teacher.
-          - Editor click-through is not part of this workflow. cargo test and openidea-plugin check are.
-
-          See CHANGELOG.md on tag v${VERSION}.
-          EOF
+          {
+            echo "## EasyApi ${VERSION}"
+            echo
+            echo "OpenIDEA 0.1.56 (plugin API 1.19). Plugin id: arottoly.easyapi."
+            echo
+            echo "Install from disk with ${PACKAGE}, or from Settings › Plugins after the community marketplace listing for this version is merged."
+            echo
+            echo "### Checksum"
+            echo
+            echo "${sha}  ${PACKAGE}"
+            echo
+            echo "### Known limits"
+            echo
+            echo "- Context menus have one submenu level, so export and copy actions are separate commands."
+            echo "- YApi's import API puts the token in the form body. OpenIDEA substitutes secrets in headers only, so each YApi upload asks for the token again."
+            echo "- Declared secret names are fixed: apifox-token, yapi-token, apifox-admin, yapi-student, yapi-teacher."
+            echo "- Editor click-through is not part of this workflow. cargo test and openidea-plugin check are."
+            echo
+            echo "See CHANGELOG.md on tag v${VERSION}."
+          } > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" \
             --title "EasyApi ${VERSION}" \
             --notes-file "$RUNNER_TEMP/notes.md" \

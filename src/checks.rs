@@ -348,6 +348,39 @@ class OrdersController {
 }
 
 #[test]
+fn overloads_get_distinct_operation_ids_and_the_signature_lists_every_verb() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping(path = "/orders", method = {RequestMethod.GET, RequestMethod.POST})
+class OrdersController {
+    @GetMapping("/list")
+    void list() {}
+    @GetMapping("/list/{id}")
+    void list(@PathVariable String id) {}
+}
+"#;
+    let api = parse(source);
+    let document: serde_json::Value = serde_json::from_str(&openapi_json(&api)).unwrap();
+    let first = document["paths"]["/orders/list"]["get"]["operationId"]
+        .as_str()
+        .unwrap();
+    let second = document["paths"]["/orders/list/{id}"]["get"]["operationId"]
+        .as_str()
+        .unwrap();
+    assert_ne!(first, second, "{first}");
+    assert!(first.contains("OrdersController_list_GET"), "{first}");
+    let signed = present::signature(
+        api.operations
+            .iter()
+            .find(|operation| operation.paths.iter().any(|path| path == "/orders/list"))
+            .unwrap(),
+    );
+    assert!(signed.contains("GET"), "{signed}");
+    assert!(signed.contains("POST"), "{signed}");
+}
+
+#[test]
 fn http_file_and_full_url_keep_placeholders_and_context_path() {
     let source = r#"
 import org.springframework.web.bind.annotation.*;

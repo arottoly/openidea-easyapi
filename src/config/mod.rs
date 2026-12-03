@@ -51,6 +51,8 @@ pub struct Config {
     pub typescript_dependencies: bool,
     pub typescript_enum: String,
     pub typescript_mappings: BTreeMap<String, String>,
+    /// Set when `.easy-api.yaml` exists but was not applied. Empty when there is no file or it parsed.
+    pub load_error: String,
 }
 
 /// One export target. A project can upload student and admin APIs without editing tokens.
@@ -139,6 +141,7 @@ impl Default for Config {
             typescript_dependencies: true,
             typescript_enum: "union".into(),
             typescript_mappings: BTreeMap::new(),
+            load_error: String::new(),
         }
     }
 }
@@ -220,6 +223,7 @@ pub fn default_ignored_types() -> Vec<String> {
 /// Reads the restricted YAML this plugin accepts: nested mappings, lists of
 /// scalars, and comments. Anchors and multiline strings are rejected.
 pub fn parse_yaml(text: &str) -> Result<Config, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value = parse_value(text)?;
     let mut config = Config::default();
     let Some(root) = value.as_map() else {
@@ -235,6 +239,8 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
         }
     }
     if let Some(server) = root.get("server").and_then(Yaml::as_str) {
+        let server = server.trim();
+        check_http_base("server", server)?;
         config.server = server.to_owned();
         config.server_set = true;
     }
@@ -273,11 +279,25 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
                 .get("value")
                 .and_then(Yaml::as_str)
                 .ok_or("a header is missing value")?;
+            if name.is_empty()
+                || name
+                    .bytes()
+                    .any(|byte| byte == b':' || byte.is_ascii_whitespace())
+                || name.chars().any(char::is_control)
+                || value.chars().any(char::is_control)
+            {
+                return Err(
+                    "a header name or value contains a control character, a space, or a colon"
+                        .into(),
+                );
+            }
             config.headers.push((name.to_owned(), value.to_owned()));
         }
     }
     if let Some(apifox) = root.get("apifox").and_then(Yaml::as_map) {
         if let Some(id) = apifox.get("projectId").and_then(Yaml::as_str) {
+            let id = id.trim();
+            check_project_id(id)?;
             config.apifox_project_id = id.to_owned();
             config.apifox_project_set = true;
         }
@@ -287,6 +307,8 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
     }
     if let Some(yapi) = root.get("yapi").and_then(Yaml::as_map) {
         if let Some(server) = yapi.get("server").and_then(Yaml::as_str) {
+            let server = server.trim().trim_end_matches('/');
+            check_http_base("yapi.server", server)?;
             config.yapi_server = server.to_owned();
             config.yapi_server_set = true;
         }
@@ -384,6 +406,10 @@ fn read_profile(id: &str, body: &BTreeMap<String, Yaml>) -> Result<Profile, Stri
         &mut profile.strip_prefix,
         &mut profile.aliases,
     )?;
+    if !profile.server.is_empty() {
+        check_http_base(&format!("profiles.{id}.server"), &profile.server)?;
+    }
+    check_project_id(&profile.project_id).map_err(|error| format!("profiles.{id}: {error}"))?;
     Ok(profile)
 }
 
@@ -713,6 +739,67 @@ pub fn declared_secret(name: &str) -> bool {
     DECLARED_SECRETS.contains(&name)
 }
 
+/// Apifox project ids are one URL path segment. A slash or query would change the import request.
+pub fn check_project_id(value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    if value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        Ok(())
+    } else {
+        Err("apifox.projectId must be one project id, without a slash, query, or space".into())
+    }
+}
+
+/// A configured base URL. A userinfo, backslash, or control character is rejected.
+pub fn check_http_base(label: &str, value: &str) -> Result<(), String> {
+    if value
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(format!(
+            "{label} contains whitespace or a control character"
+        ));
+    }
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .ok_or_else(|| format!("{label} must start with http:// or https://"))?;
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || rest.contains('@')
+        || rest.contains('\\')
+        || rest.contains('#')
+    {
+        return Err(format!(
+            "{label} must be an http(s) host and optional path, without user info or a fragment"
+        ));
+    }
+    Ok(())
+}
+
+/// The URL Call API is about to send. Query strings are allowed; userinfo and control characters are not.
+pub fn check_call_url(value: &str) -> Result<(), String> {
+    if value
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err("the call URL contains whitespace or a control character".into());
+    }
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .ok_or_else(|| "the call URL must start with http:// or https://".to_owned())?;
+    if rest.is_empty() || rest.starts_with('/') || rest.contains('@') || rest.contains('\\') {
+        return Err("the call URL must name a host, without user info".into());
+    }
+    Ok(())
+}
+
 fn extend_strings(into: &mut Vec<String>, value: Option<&Yaml>) {
     let Some(list) = value.and_then(Yaml::as_list) else {
         return;
@@ -759,7 +846,7 @@ impl Yaml {
 fn parse_value(text: &str) -> Result<Yaml, String> {
     let mut lines = Vec::new();
     for (number, raw) in text.lines().enumerate() {
-        let code = raw.split('#').next().unwrap_or("");
+        let code = strip_comment(raw);
         if code.trim().is_empty() {
             continue;
         }
@@ -844,6 +931,39 @@ fn parse_block(
         map.insert(key, value);
     }
     Ok(Yaml::Map(map))
+}
+
+/// `#` starts a comment only outside quotes and after whitespace, matching YAML plain scalars.
+fn strip_comment(raw: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut after_space = true;
+    for (index, ch) in raw.char_indices() {
+        if escaped {
+            escaped = false;
+            after_space = false;
+            continue;
+        }
+        if quote == Some('"') && ch == '\\' {
+            escaped = true;
+            after_space = false;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            if quote == Some(ch) {
+                quote = None;
+            } else if quote.is_none() {
+                quote = Some(ch);
+            }
+            after_space = false;
+            continue;
+        }
+        if ch == '#' && quote.is_none() && after_space {
+            return &raw[..index];
+        }
+        after_space = ch.is_whitespace();
+    }
+    raw
 }
 
 fn unquote(text: &str) -> String {
@@ -1023,5 +1143,30 @@ examples:
             Route::Fallback(None) => {}
             other => panic!("a yapi default must not satisfy an Apifox upload, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn quoted_hashes_bom_and_unsafe_urls_stay_intact_or_fail() {
+        let config = parse_yaml(
+            "\u{feff}server: \"http://example.com/api\"\nheaders:\n  - name: X-Trace\n    value: \"abc#def\"\n  - name: X-Plain\n    value: abc#def\n",
+        )
+        .unwrap();
+        assert_eq!(config.server, "http://example.com/api");
+        assert_eq!(
+            config.headers,
+            vec![
+                ("X-Trace".into(), "abc#def".into()),
+                ("X-Plain".into(), "abc#def".into())
+            ]
+        );
+        let commented = parse_yaml("server: http://localhost:8080 # local\n").unwrap();
+        assert_eq!(commented.server, "http://localhost:8080");
+        let injected = parse_yaml("apifox:\n  projectId: \"42/../9\"\n").unwrap_err();
+        assert!(injected.contains("project id"), "{injected}");
+        let header = parse_yaml("headers:\n  - name: X-Evil\n    value: \"a\rb\"\n").unwrap_err();
+        assert!(header.contains("control"), "{header}");
+        let userinfo =
+            parse_yaml("yapi:\n  server: https://user:token@evil.example\n").unwrap_err();
+        assert!(userinfo.contains("user info"), "{userinfo}");
     }
 }

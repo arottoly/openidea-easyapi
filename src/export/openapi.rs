@@ -17,6 +17,7 @@ pub fn openapi_yaml(api: &ApiFile) -> String {
 pub fn openapi_value(api: &ApiFile) -> Value {
     let mut paths = Map::new();
     let mut collisions = Vec::new();
+    let mut used_ids = BTreeSet::new();
     for operation in &api.operations {
         let verbs = if operation.http_methods.is_empty() {
             vec![HttpMethod::Get]
@@ -35,7 +36,8 @@ pub fn openapi_value(api: &ApiFile) -> Value {
                         "{key} {path} is declared more than once; the OpenAPI document keeps the last operation"
                     ));
                 }
-                item.insert(key, operation_value(api, operation, *verb));
+                let operation_id = unique_operation_id(&mut used_ids, operation, *verb);
+                item.insert(key, operation_value(api, operation, &operation_id));
             }
         }
     }
@@ -79,17 +81,46 @@ fn info_value(api: &ApiFile, collisions: &[String]) -> Value {
     Value::Object(info)
 }
 
-fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Value {
-    let mut value = Map::new();
-    value.insert(
-        "operationId".into(),
-        json!(format!(
-            "{}_{}_{}",
-            operation.class_name,
-            operation.method_name,
-            verb.as_str()
-        )),
+fn unique_operation_id(
+    used: &mut BTreeSet<String>,
+    operation: &Operation,
+    verb: HttpMethod,
+) -> String {
+    let base = format!(
+        "{}_{}_{}",
+        operation.class_name,
+        operation.method_name,
+        verb.as_str()
     );
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let extra = operation
+        .parameters
+        .iter()
+        .map(|parameter| parameter.name.as_str())
+        .collect::<Vec<_>>()
+        .join("_");
+    let mut n = 2u32;
+    let mut candidate = if extra.is_empty() {
+        format!("{base}_{n}")
+    } else {
+        format!("{base}_{extra}")
+    };
+    while !used.insert(candidate.clone()) {
+        n += 1;
+        candidate = if extra.is_empty() {
+            format!("{base}_{n}")
+        } else {
+            format!("{base}_{extra}_{n}")
+        };
+    }
+    candidate
+}
+
+fn operation_value(api: &ApiFile, operation: &Operation, operation_id: &str) -> Value {
+    let mut value = Map::new();
+    value.insert("operationId".into(), json!(operation_id));
     value.insert("summary".into(), json!(operation.summary));
     if !operation.description.is_empty() {
         value.insert("description".into(), json!(operation.description));

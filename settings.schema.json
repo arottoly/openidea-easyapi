@@ -3,7 +3,7 @@
     "serverBaseUrl": {
       "type": "string",
       "title": "API server",
-      "description": "Base URL used by Call API, cURL, and the HTTP request. A server value in .easy-api.yaml is used instead when it is not the default.",
+      "description": "Base URL used by Call API, cURL, and the HTTP request. An explicit server in .easy-api.yaml is used instead, including when it equals this default.",
       "default": "http://localhost:8080"
     },
     "docTitle": {
