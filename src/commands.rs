@@ -362,13 +362,39 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         actions: Vec::new(),
     })?;
     let (verb, url) = call_target(operation, &api);
+    crate::config::check_call_url(&url)?;
+    let note = call_note(operation, &verb);
+    let note = if note.is_empty() {
+        String::new()
+    } else {
+        format!("\n{note}")
+    };
+    if operation
+        .body_content
+        .contains("multipart")
+    {
+        host::notify(
+            NotificationLevel::Info,
+            "Call API",
+            &format!(
+                "{verb} {url}\nmultipart bodies are not sent by Call API; use the opened .http file.{note}"
+            ),
+        );
+        return Ok(Some(http));
+    }
     let mut request = HttpRequest {
         method: verb.clone(),
         url: url.clone(),
-        headers: config.headers.clone(),
+        headers: Vec::new(),
         body: None,
         timeout_ms: Some(10_000),
     };
+    for (name, value) in &config.headers {
+        if name.eq_ignore_ascii_case("content-type") && operation.body.is_some() {
+            continue;
+        }
+        request.headers.push((name.clone(), value.clone()));
+    }
     for parameter in operation
         .parameters
         .iter()
@@ -387,25 +413,48 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         }
         request.headers.push((parameter.name.clone(), sample));
     }
-    if let Some(body) = &operation.body {
-        if !request
+    if operation.authenticated
+        && !request
             .headers
             .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        {
-            request
-                .headers
-                .push(("Content-Type".into(), "application/json".into()));
-        }
-        request.body = Some(rendered_example(body, &api).0.into_bytes());
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        request
+            .headers
+            .push(("Authorization".into(), "Bearer {{token}}".into()));
     }
-    crate::config::check_call_url(&url)?;
-    let note = call_note(operation, &verb);
-    let note = if note.is_empty() {
-        String::new()
-    } else {
-        format!("\n{note}")
-    };
+    let cookies: Vec<String> = operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == crate::model::ParamIn::Cookie)
+        .map(|parameter| {
+            format!(
+                "{}={}",
+                parameter.name,
+                sample_text_of(&parameter.schema, &api, &parameter.name)
+            )
+        })
+        .collect();
+    if !cookies.is_empty() {
+        request
+            .headers
+            .push(("Cookie".into(), cookies.join("; ")));
+    }
+    if let Some(body) = &operation.body {
+        let content = if operation.body_content.is_empty() {
+            "application/json"
+        } else {
+            operation.body_content.as_str()
+        };
+        request
+            .headers
+            .push(("Content-Type".into(), content.to_owned()));
+        if content.contains("form") && !content.contains("multipart") {
+            request.body = Some(call_form_body(body, &api).into_bytes());
+        } else {
+            request.body = Some(rendered_example(body, &api).0.into_bytes());
+        }
+    }
     match host::fetch(&request) {
         Ok(response) => host::notify(
             NotificationLevel::Info,
@@ -423,6 +472,41 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         ),
     }
     Ok(Some(http))
+}
+
+fn call_form_body(schema: &crate::model::Schema, api: &ApiFile) -> String {
+    use crate::model::{Schema, SchemaBody};
+    let Schema::Inline(inline) = schema else {
+        return rendered_example(schema, api).0;
+    };
+    let SchemaBody::Object { fields } = &inline.body else {
+        return rendered_example(schema, api).0;
+    };
+    fields
+        .iter()
+        .map(|field| {
+            format!(
+                "{}={}",
+                encode_form(&field.name),
+                encode_form(&sample_text_of(&field.schema, api, &field.name))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn encode_form(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 fn http_file(ctx: &Invocation) -> Result<Option<String>, Error> {
@@ -468,7 +552,8 @@ fn upload(ctx: &Invocation, apifox: bool) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     refuse_blocked(&api)?;
-    api.server = config.server.clone();
+    // Keep analyze()'s server+contextPath join. Overwriting with config.server
+    // dropped contextPath from OpenAPI servers.url on non-profile uploads.
     let message = if apifox {
         upload_apifox(&api, &config.apifox_project_id, &config.apifox_overwrite)?
     } else {

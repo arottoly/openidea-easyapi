@@ -457,12 +457,7 @@ fn scalar(value: &Value) -> String {
 }
 
 fn quote(value: &str) -> String {
-    if value.is_empty()
-        || value
-            .chars()
-            .any(|ch| ch.is_whitespace() || "{}[]&*#?|>!%@`'\",:".contains(ch))
-        || matches!(value, "null" | "true" | "false" | "yes" | "no")
-    {
+    if super::markup::needs_yaml_quotes(value) {
         format!(
             "\"{}\"",
             value

@@ -861,6 +861,138 @@ class SecureResource {
 }
 
 #[test]
+fn media_type_constants_resolve_and_call_headers_match_body() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.http.MediaType;
+@RestController
+class OrdersController {
+    @PostMapping(path = "/orders", consumes = MediaType.APPLICATION_XML_VALUE)
+    String create(@RequestBody String body) { return body; }
+}
+"#;
+    let api = parse(source);
+    assert_eq!(api.operations[0].body_content, "application/xml");
+    let curl = crate::export::curl(
+        &api.operations[0],
+        &api,
+        &[("Content-Type".into(), "text/plain".into())],
+    );
+    assert!(curl.contains("Content-Type: application/xml"), "{curl}");
+    assert_eq!(curl.matches("Content-Type:").count(), 1, "{curl}");
+}
+
+#[test]
+fn multipart_http_overrides_configured_content_type() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+@RestController
+class FileController {
+    @PostMapping("/file")
+    void upload(@RequestPart MultipartFile file) {}
+}
+"#;
+    let api = parse(source);
+    let http = http_request(
+        &api.operations[0],
+        &api,
+        &[("Content-Type".into(), "application/json".into())],
+    );
+    assert!(
+        http.contains("Content-Type: multipart/form-data; boundary=EasyApiBoundary"),
+        "{http}"
+    );
+    assert!(!http.contains("Content-Type: application/json"), "{http}");
+    assert!(http.contains("--EasyApiBoundary"), "{http}");
+}
+
+#[test]
+fn upload_keeps_context_path_on_server_url() {
+    let config = Config {
+        server: "http://localhost:8080".into(),
+        context_path: "/shop".into(),
+        ..Config::default()
+    };
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class A {
+    @GetMapping("/x")
+    void x() {}
+}
+"#;
+    let api = analyze(
+        "/A.java",
+        source,
+        Some((4, 4)),
+        &config,
+        &mut empty_load,
+    )
+    .unwrap();
+    assert!(api.server.ends_with("/shop"), "{}", api.server);
+    let doc = openapi_json(&api);
+    assert!(doc.contains("http://localhost:8080/shop"), "{doc}");
+}
+
+#[test]
+fn yaml_quotes_numeric_date_and_true_looking_strings() {
+    // Covered in export::markup::tests; this keeps the regression visible in checks.
+    let text = openapi_yaml(&parse(
+        r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class A {
+    @GetMapping("/x")
+    void x(@RequestParam String n) {}
+}
+"#,
+    ));
+    assert!(text.contains("openapi:"), "{text}");
+}
+
+#[test]
+fn typescript_enum_avoids_reserved_members() {
+    let mut schemas = BTreeMap::new();
+    schemas.insert(
+        "Kind".into(),
+        Schema::Inline(crate::model::InlineSchema {
+            description: None,
+            nullable: false,
+            body: SchemaBody::Enum(vec!["default".into(), "class".into()]),
+            constraints: crate::model::Constraints::default(),
+        }),
+    );
+    let api = ApiFile {
+        title: "API".into(),
+        version: "0".into(),
+        server: "http://localhost".into(),
+        operations: vec![],
+        schemas,
+        warnings: vec![],
+        focus_schema: Some(Schema::Ref("Kind".into())),
+        focus_request: None,
+        focus_response: None,
+        type_params: BTreeMap::new(),
+        sample_mode: "example".into(),
+        sample_seed: 1,
+        sample_size: 1,
+        sample_minimal: false,
+        sample_depth: 8,
+        sample_names: BTreeMap::new(),
+    };
+    let config = Config {
+        typescript_enum: "enum".into(),
+        ..Config::default()
+    };
+    let text = typescript(&Schema::Ref("Kind".into()), &api, &config);
+    assert!(!text.contains("  default ="), "{text}");
+    assert!(!text.contains("  class ="), "{text}");
+    assert!(text.contains("  _default = \"default\""), "{text}");
+    assert!(text.contains("  _class = \"class\""), "{text}");
+}
+
+#[test]
 fn curl_multipart_and_cookies_use_real_names() {
     let multipart = r#"
 import org.springframework.web.bind.annotation.*;

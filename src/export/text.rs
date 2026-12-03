@@ -101,22 +101,27 @@ pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, St
             verb.as_str(),
             request_path(&path, operation, api, true)
         ));
-        write_headers(&mut out, operation, api, headers);
+        let multipart = operation.body_content.contains("multipart");
+        let header_view: Vec<(String, String)> = headers
+            .iter()
+            .filter(|(name, _)| !(multipart && name.eq_ignore_ascii_case("content-type")))
+            .cloned()
+            .collect();
+        write_headers(&mut out, operation, api, &header_view);
         if let Some(body) = &operation.body {
             let content = if operation.body_content.is_empty() {
                 "application/json"
             } else {
                 operation.body_content.as_str()
             };
-            if !headers
+            if content.contains("multipart") {
+                // Multipart bodies need the boundary; override a configured Content-Type.
+                out.push_str("Content-Type: multipart/form-data; boundary=EasyApiBoundary\n");
+            } else if !header_view
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             {
-                if content.contains("multipart") {
-                    out.push_str("Content-Type: multipart/form-data; boundary=EasyApiBoundary\n");
-                } else {
-                    out.push_str(&format!("Content-Type: {content}\n"));
-                }
+                out.push_str(&format!("Content-Type: {content}\n"));
             }
             out.push('\n');
             if content.contains("multipart") {
@@ -291,6 +296,10 @@ fn curl_one(
         url.replace('\'', "'\\''")
     )];
     for (name, value) in headers {
+        if operation.body.is_some() && name.eq_ignore_ascii_case("content-type") {
+            // Body Content-Type comes from the operation, not a stale config header.
+            continue;
+        }
         lines.push(format!(
             "  -H '{}: {}'",
             name.replace('\'', "'\\''"),

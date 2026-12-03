@@ -19,6 +19,10 @@
 - cURL 的 multipart 使用真实字段名；Cookie 参数进入 cURL / `.http` / Postman。
 - 打开远程链接时再次校验主机白名单，避免打开已保存的可疑地址。
 - JAX-RS `@Context` 注入参数不再被当成 query。
+- Call API 使用解析到的 `Content-Type` 与认证头；multipart 只打开 `.http` 不发请求。
+- 非 profile 上传不再丢掉 `contextPath`。
+- `MediaType.*_VALUE` 会解析成真实媒体类型；multipart `.http` 会覆盖配置里的 Content-Type。
+- YAML 会给数字、日期和 `TRUE` 这类标量加引号；TypeScript enum 避开保留字。
 
 ## 0.3.2
 

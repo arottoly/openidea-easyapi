@@ -1285,11 +1285,17 @@ fn operation_of(
     let consumes = listed(&method.consumes, &ty.class_consumes);
     let produces = listed(&method.produces, &ty.class_produces);
     if body.is_some() && body_content.is_empty() {
-        body_content = consumes
-            .iter()
-            .find(|media| media.contains('/'))
-            .cloned()
-            .unwrap_or_else(|| "application/json".into());
+        if let Some(media) = consumes.iter().find(|media| media.contains('/')) {
+            body_content = media.clone();
+        } else if consumes.iter().any(|media| !media.contains('/')) {
+            warn(
+                built,
+                "consumes is not a string literal; the request stays application/json unless a multipart part names the body",
+            );
+            body_content = "application/json".into();
+        } else {
+            body_content = "application/json".into();
+        }
     }
     let (response, response_content) = response_of(world, built, method, produces);
     let path_for_category = urls
@@ -3326,12 +3332,52 @@ fn media_list(node: Node, source: &str, key: &str) -> Vec<String> {
             ann_strings(&annotation, source, key)
         };
         for value in taken {
+            let value = resolve_media_type(&value);
             if !values.contains(&value) {
                 values.push(value);
             }
         }
     }
     values
+}
+
+/// Map well-known `MediaType.*_VALUE` field access to the string Spring uses.
+fn resolve_media_type(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains('/') {
+        return trimmed.to_owned();
+    }
+    let name = trimmed
+        .rsplit(['.', ':'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim();
+    match name {
+        "APPLICATION_JSON_VALUE" | "APPLICATION_JSON" => "application/json".into(),
+        "APPLICATION_JSON_UTF8_VALUE" => "application/json;charset=UTF-8".into(),
+        "APPLICATION_XML_VALUE" | "APPLICATION_XML" => "application/xml".into(),
+        "APPLICATION_ATOM_XML_VALUE" => "application/atom+xml".into(),
+        "APPLICATION_FORM_URLENCODED_VALUE" => "application/x-www-form-urlencoded".into(),
+        "APPLICATION_OCTET_STREAM_VALUE" => "application/octet-stream".into(),
+        "APPLICATION_PDF_VALUE" => "application/pdf".into(),
+        "APPLICATION_PROBLEM_JSON_VALUE" => "application/problem+json".into(),
+        "APPLICATION_PROBLEM_XML_VALUE" => "application/problem+xml".into(),
+        "APPLICATION_CBOR_VALUE" => "application/cbor".into(),
+        "APPLICATION_PROTOBUF_VALUE" => "application/x-protobuf".into(),
+        "APPLICATION_YAML_VALUE" | "APPLICATION_YML_VALUE" => "application/yaml".into(),
+        "MULTIPART_FORM_DATA_VALUE" => "multipart/form-data".into(),
+        "MULTIPART_MIXED_VALUE" => "multipart/mixed".into(),
+        "MULTIPART_RELATED_VALUE" => "multipart/related".into(),
+        "TEXT_PLAIN_VALUE" | "TEXT_PLAIN" => "text/plain".into(),
+        "TEXT_HTML_VALUE" | "TEXT_HTML" => "text/html".into(),
+        "TEXT_XML_VALUE" | "TEXT_XML" => "text/xml".into(),
+        "TEXT_EVENT_STREAM_VALUE" => "text/event-stream".into(),
+        "IMAGE_GIF_VALUE" => "image/gif".into(),
+        "IMAGE_JPEG_VALUE" => "image/jpeg".into(),
+        "IMAGE_PNG_VALUE" => "image/png".into(),
+        "ALL_VALUE" | "ALL" => "*/*".into(),
+        _ => trimmed.to_owned(),
+    }
 }
 
 fn field_access(node: Node, source: &str) -> FieldAccess {

@@ -312,6 +312,9 @@ fn unique_enum_member(value: &str, used: &mut BTreeSet<String>) -> String {
     if is_ident(value) {
         base = value.to_owned();
     }
+    if is_reserved_word(&base) {
+        base = format!("_{base}");
+    }
     let mut candidate = base.clone();
     let mut n = 2u32;
     while !used.insert(candidate.clone()) {
@@ -319,6 +322,82 @@ fn unique_enum_member(value: &str, used: &mut BTreeSet<String>) -> String {
         n += 1;
     }
     candidate
+}
+
+fn is_reserved_word(name: &str) -> bool {
+    matches!(
+        name,
+        "break"
+            | "case"
+            | "catch"
+            | "class"
+            | "const"
+            | "continue"
+            | "debugger"
+            | "default"
+            | "delete"
+            | "do"
+            | "else"
+            | "enum"
+            | "export"
+            | "extends"
+            | "false"
+            | "finally"
+            | "for"
+            | "function"
+            | "if"
+            | "import"
+            | "in"
+            | "instanceof"
+            | "new"
+            | "null"
+            | "return"
+            | "super"
+            | "switch"
+            | "this"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeof"
+            | "var"
+            | "void"
+            | "while"
+            | "with"
+            | "as"
+            | "implements"
+            | "interface"
+            | "let"
+            | "package"
+            | "private"
+            | "protected"
+            | "public"
+            | "static"
+            | "yield"
+            | "any"
+            | "boolean"
+            | "constructor"
+            | "declare"
+            | "get"
+            | "module"
+            | "require"
+            | "number"
+            | "set"
+            | "string"
+            | "symbol"
+            | "type"
+            | "from"
+            | "of"
+            | "async"
+            | "await"
+            | "namespace"
+            | "keyof"
+            | "readonly"
+            | "unique"
+            | "infer"
+            | "override"
+            | "satisfies"
+            | "using"
+    )
 }
 
 fn escape_string(text: &str) -> String {

@@ -256,15 +256,7 @@ fn yaml_scalar(value: &Value) -> String {
 }
 
 fn quote_yaml_string(value: &str) -> String {
-    if value.is_empty()
-        || value
-            .chars()
-            .any(|ch| ch.is_whitespace() || "{}[]&*#?|>!%@`'\",:".contains(ch))
-        || matches!(
-            value.to_ascii_lowercase().as_str(),
-            "null" | "true" | "false" | "yes" | "no" | "on" | "off"
-        )
-    {
+    if needs_yaml_quotes(value) {
         format!(
             "\"{}\"",
             value
@@ -275,6 +267,65 @@ fn quote_yaml_string(value: &str) -> String {
     } else {
         value.to_owned()
     }
+}
+
+pub fn needs_yaml_quotes(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || "{}[]&*#?|>!%@`'\",:".contains(ch))
+    {
+        return true;
+    }
+    if matches!(
+        value.to_ascii_lowercase().as_str(),
+        "null" | "true" | "false" | "yes" | "no" | "on" | "off"
+    ) {
+        return true;
+    }
+    // Integers, floats, and ISO dates are re-parsed as non-strings by YAML.
+    let bytes = value.as_bytes();
+    if bytes.iter().all(|byte| byte.is_ascii_digit()) {
+        return true;
+    }
+    if looks_like_yaml_number(value) || looks_like_yaml_timestamp(value) {
+        return true;
+    }
+    false
+}
+
+fn looks_like_yaml_number(value: &str) -> bool {
+    let rest = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if rest.is_empty() {
+        return false;
+    }
+    if rest.eq_ignore_ascii_case(".inf")
+        || rest.eq_ignore_ascii_case(".nan")
+        || rest.eq_ignore_ascii_case("inf")
+        || rest.eq_ignore_ascii_case("nan")
+    {
+        return true;
+    }
+    rest.parse::<f64>().is_ok() && rest.chars().any(|ch| ch.is_ascii_digit())
+}
+
+fn looks_like_yaml_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 10 {
+        return false;
+    }
+    bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+        && bytes[4] == b'-'
+        && bytes[5].is_ascii_digit()
+        && bytes[6].is_ascii_digit()
+        && bytes[7] == b'-'
+        && bytes[8].is_ascii_digit()
+        && bytes[9].is_ascii_digit()
 }
 
 #[cfg(test)]
@@ -299,5 +350,9 @@ mod tests {
         assert!(text.contains("ok: plain"), "{text}");
         assert_eq!(yaml_key("user:name"), "\"user:name\"");
         assert_eq!(quote_yaml_string("TRUE"), "\"TRUE\"");
+        assert_eq!(quote_yaml_string("123"), "\"123\"");
+        assert_eq!(quote_yaml_string("2020-01-01"), "\"2020-01-01\"");
+        assert_eq!(quote_yaml_string("1.5"), "\"1.5\"");
+        assert_eq!(quote_yaml_string("plain"), "plain");
     }
 }
