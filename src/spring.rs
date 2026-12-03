@@ -293,6 +293,83 @@ fn dedup(methods: &[HttpMethod]) -> Vec<HttpMethod> {
     verbs
 }
 
+/// One `{name}` or `{name:regex}` or `{*name}` variable in a Spring path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateVariable {
+    pub name: String,
+    /// The constraint after `:`, without the surrounding braces.
+    pub pattern: Option<String>,
+    /// `{*name}` captures the remainder of the path.
+    pub remainder: bool,
+}
+
+/// Rewrite a Spring path so each variable is `{name}`.
+///
+/// `{id:[0-9]+}` and `{id:[0-9]{2}}` both name `id`. `{*path}` names `path`.
+/// The regex is returned separately so OpenAPI can put it on the parameter.
+pub fn split_template(path: &str) -> (String, Vec<TemplateVariable>) {
+    let chars: Vec<char> = path.chars().collect();
+    let mut out = String::new();
+    let mut variables = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] != '{' {
+            out.push(chars[index]);
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index += 1;
+        let name_start = index;
+        while index < chars.len() && chars[index] != ':' && chars[index] != '}' {
+            index += 1;
+        }
+        if index >= chars.len() {
+            out.extend(chars[start..].iter());
+            break;
+        }
+        let mut name: String = chars[name_start..index].iter().collect();
+        let mut pattern = None;
+        if chars[index] == ':' {
+            index += 1;
+            let pattern_start = index;
+            let mut depth = 0;
+            while index < chars.len() {
+                match chars[index] {
+                    '{' => depth += 1,
+                    '}' if depth == 0 => break,
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+                index += 1;
+            }
+            if index >= chars.len() {
+                out.extend(chars[start..].iter());
+                break;
+            }
+            pattern = Some(chars[pattern_start..index].iter().collect());
+        }
+        index += 1;
+        let remainder = name.starts_with('*');
+        if remainder {
+            name = name.trim_start_matches('*').to_owned();
+        }
+        if name.is_empty() {
+            out.extend(chars[start..index].iter());
+            continue;
+        }
+        out.push('{');
+        out.push_str(&name);
+        out.push('}');
+        variables.push(TemplateVariable {
+            name,
+            pattern,
+            remainder,
+        });
+    }
+    (out, variables)
+}
+
 fn ensure_leading_slash(path: &str) -> String {
     if path.starts_with('/') {
         path.to_owned()
@@ -394,6 +471,25 @@ mod tests {
     fn a_method_verb_outside_the_class_list_is_kept() {
         let verbs = effective_methods(&[HttpMethod::Get], &[HttpMethod::Post]);
         assert_eq!(verbs, vec![HttpMethod::Get, HttpMethod::Post]);
+    }
+
+    #[test]
+    fn path_variables_keep_the_name_and_not_the_regex() {
+        let (path, variables) = split_template("/orders/{id:[0-9]+}/files/{*path}");
+        assert_eq!(path, "/orders/{id}/files/{path}");
+        assert_eq!(variables[0].name, "id");
+        assert_eq!(variables[0].pattern.as_deref(), Some("[0-9]+"));
+        assert!(!variables[0].remainder);
+        assert_eq!(variables[1].name, "path");
+        assert!(variables[1].pattern.is_none());
+        assert!(variables[1].remainder);
+        let (nested, variables) = split_template("/n/{id:[0-9]{2}}");
+        assert_eq!(nested, "/n/{id}");
+        assert_eq!(variables[0].pattern.as_deref(), Some("[0-9]{2}"));
+        assert_eq!(
+            combine_paths("/api/{tenant:[a-z]+}", "/{id}").unwrap(),
+            "/api/{tenant:[a-z]+}/{id}"
+        );
     }
 
     #[test]

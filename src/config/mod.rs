@@ -180,6 +180,12 @@ pub fn default_ignored_types() -> Vec<String> {
     [
         "HttpServletRequest",
         "HttpServletResponse",
+        "MultipartRequest",
+        "MultipartHttpServletRequest",
+        "HttpHeaders",
+        "HttpMethod",
+        "TimeZone",
+        "ZoneId",
         "ServletRequest",
         "ServletResponse",
         "HttpSession",

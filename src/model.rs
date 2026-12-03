@@ -95,6 +95,8 @@ pub struct Operation {
     pub tags: Vec<String>,
     pub parameters: Vec<Parameter>,
     pub body: Option<Schema>,
+    /// `@RequestBody(required = false)` and `Optional` bodies are not required.
+    pub body_required: bool,
     /// `application/json` or `multipart/form-data`. Empty means JSON.
     pub body_content: String,
     pub response: Option<Schema>,

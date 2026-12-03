@@ -328,7 +328,7 @@ fn write_headers(
     }
 }
 
-fn blocks(operation: &Operation) -> Vec<(HttpMethod, String)> {
+pub(crate) fn blocks(operation: &Operation) -> Vec<(HttpMethod, String)> {
     let verbs = if operation.http_methods.is_empty() {
         vec![HttpMethod::Get]
     } else {
@@ -505,6 +505,7 @@ mod tests {
                 },
             ],
             body: Some(email),
+            body_required: true,
             body_content: "application/json".into(),
             response: None,
             response_content: String::new(),

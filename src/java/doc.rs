@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::model::{
     ApiFile, Constraints, Field, HttpMethod, Operation, ParamIn, Parameter, Schema, SchemaBody,
 };
-use crate::spring::{self, effective_methods, format_url_lines};
+use crate::spring::{self, effective_methods, format_url_lines, split_template};
 
 /// `load` returns every file whose public type has this simple name.
 /// An empty list means the type is not in the project.
@@ -1185,6 +1185,7 @@ fn operation_of(
     };
     let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods);
     let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods)?;
+    let (urls, templates) = plain_templates(urls);
     if !method.mapping.ignored_siblings.is_empty() {
         warn(
             built,
@@ -1243,19 +1244,24 @@ fn operation_of(
     let mut parameters = Vec::new();
     let mut body = None;
     let mut body_content = String::new();
+    let mut body_required = true;
     let mut bindings = BTreeMap::new();
     for param in &method.params {
         bind_param(
             world,
             built,
             param,
-            &mut parameters,
-            &mut body,
-            &mut body_content,
+            &mut BindOut {
+                parameters: &mut parameters,
+                body: &mut body,
+                body_content: &mut body_content,
+                body_required: &mut body_required,
+            },
             &mut bindings,
         )?;
     }
     synthesize_path_params(&paths, &mut parameters);
+    apply_template_patterns(&mut parameters, &templates);
     for (name, value) in &world.config.headers {
         parameters.push(Parameter {
             name: name.clone(),
@@ -1356,6 +1362,7 @@ fn operation_of(
         parameters,
         body,
         body_content,
+        body_required,
         response,
         response_content,
         deprecated: method.deprecated,
@@ -1409,16 +1416,26 @@ fn ty_label(ty: &Ty) -> String {
     }
 }
 
+struct BindOut<'a> {
+    parameters: &'a mut Vec<Parameter>,
+    body: &'a mut Option<Schema>,
+    body_content: &'a mut String,
+    body_required: &'a mut bool,
+}
+
 fn bind_param(
     world: &mut World,
     built: &mut Built,
     param: &JParam,
-    parameters: &mut Vec<Parameter>,
-    body: &mut Option<Schema>,
-    body_content: &mut String,
+    out: &mut BindOut<'_>,
     _bindings: &mut BTreeMap<String, Ty>,
 ) -> Result<(), String> {
-    if world.config.ignores_type(param.ty.simple())
+    let parameters = &mut *out.parameters;
+    let body = &mut *out.body;
+    let body_content = &mut *out.body_content;
+    let body_required = &mut *out.body_required;
+    let (ty, optional) = unwrap_optional(&param.ty);
+    if world.config.ignores_type(ty.simple())
         || param.annotations.iter().any(|name| {
             matches!(
                 name.as_str(),
@@ -1437,7 +1454,7 @@ fn bind_param(
         return Ok(());
     }
     let description = param.description.clone();
-    if is_multipart(&param.ty) {
+    if is_multipart(&ty) {
         push_part(body, body_content, &param.name, binary_schema());
         warn(
             built,
@@ -1452,7 +1469,7 @@ fn bind_param(
         let schema = schema_for(
             world,
             built,
-            &param.ty,
+            &ty,
             &BTreeMap::new(),
             Side::Write,
             &mut Vec::new(),
@@ -1482,12 +1499,12 @@ fn bind_param(
         parameters.push(Parameter {
             name,
             location: ParamIn::Path,
-            required: param.required_attr.unwrap_or(true),
+            required: !optional && param.required_attr.unwrap_or(true),
             description,
             schema: schema_for(
                 world,
                 built,
-                &param.ty,
+                &ty,
                 &BTreeMap::new(),
                 Side::Both,
                 &mut Vec::new(),
@@ -1499,12 +1516,12 @@ fn bind_param(
         parameters.push(Parameter {
             name,
             location: ParamIn::Header,
-            required: param.required_attr.unwrap_or(true),
+            required: parameter_required(param, optional),
             description,
             schema: schema_for(
                 world,
                 built,
-                &param.ty,
+                &ty,
                 &BTreeMap::new(),
                 Side::Both,
                 &mut Vec::new(),
@@ -1516,12 +1533,12 @@ fn bind_param(
         parameters.push(Parameter {
             name,
             location: ParamIn::Cookie,
-            required: param.required_attr.unwrap_or(true),
+            required: parameter_required(param, optional),
             description,
             schema: schema_for(
                 world,
                 built,
-                &param.ty,
+                &ty,
                 &BTreeMap::new(),
                 Side::Both,
                 &mut Vec::new(),
@@ -1543,21 +1560,27 @@ fn bind_param(
         );
         return Ok(());
     }
-    if param.annotations.iter().any(|name| name == "RequestBody") {
+    if param.annotations.iter().any(|name| name == "RequestBody")
+        || matches!(ty.simple(), "HttpEntity" | "RequestEntity")
+    {
         if !body_content.is_empty() && body_content != "application/json" {
             warn(
                 built,
                 "both a multipart part and @RequestBody are present; the JSON body is exported",
             );
         }
+        let body_ty = entity_body(&ty);
         *body = Some(schema_for(
             world,
             built,
-            &param.ty,
+            &body_ty,
             &BTreeMap::new(),
             Side::Write,
             &mut Vec::new(),
         ));
+        if optional || param.required_attr == Some(false) {
+            *body_required = false;
+        }
         body_content.clear();
         return Ok(());
     }
@@ -1565,23 +1588,18 @@ fn bind_param(
         .annotations
         .iter()
         .any(|name| name == "RequestParam" || name == "QueryParam")
-        || is_simple(world, &param.ty)
+        || is_simple(world, &ty)
     {
-        let required = if param.attr.keys().any(|key| key.ends_with(".defaultValue")) {
-            false
-        } else {
-            param.required_attr.unwrap_or(true)
-        };
         parameters.push(Parameter {
             name: param_name(param, &["RequestParam", "QueryParam"])
                 .unwrap_or_else(|| param.name.clone()),
             location: ParamIn::Query,
-            required,
+            required: parameter_required(param, optional),
             description,
             schema: schema_for(
                 world,
                 built,
-                &param.ty,
+                &ty,
                 &BTreeMap::new(),
                 Side::Both,
                 &mut Vec::new(),
@@ -1597,7 +1615,7 @@ fn bind_param(
     expand_query(
         world,
         built,
-        &param.ty,
+        &ty,
         &prefix,
         0,
         &mut BTreeSet::new(),
@@ -1619,6 +1637,82 @@ fn param_name(param: &JParam, annotations: &[&str]) -> Option<String> {
         return Some(param.name.clone());
     }
     None
+}
+
+fn plain_templates(urls: Vec<String>) -> (Vec<String>, Vec<crate::spring::TemplateVariable>) {
+    let mut plain = Vec::new();
+    let mut templates = Vec::new();
+    for line in urls {
+        let Some((verb, path)) = line.split_once(' ') else {
+            let (path, vars) = split_template(&line);
+            templates.extend(vars);
+            plain.push(path);
+            continue;
+        };
+        let (path, vars) = split_template(path);
+        templates.extend(vars);
+        plain.push(format!("{verb} {path}"));
+    }
+    (plain, templates)
+}
+
+fn apply_template_patterns(
+    parameters: &mut [Parameter],
+    templates: &[crate::spring::TemplateVariable],
+) {
+    for variable in templates {
+        let Some(parameter) = parameters.iter_mut().find(|parameter| {
+            parameter.location == ParamIn::Path && parameter.name == variable.name
+        }) else {
+            continue;
+        };
+        if let Some(pattern) = &variable.pattern
+            && let Schema::Inline(inline) = &mut parameter.schema
+            && inline.constraints.pattern.is_none()
+        {
+            inline.constraints.pattern = Some(pattern.clone());
+        }
+        if variable.remainder && parameter.description.is_empty() {
+            parameter.description = "captures the remainder of the path".into();
+        }
+    }
+}
+
+fn unwrap_optional(ty: &Ty) -> (Ty, bool) {
+    match ty {
+        Ty::Named { name, args, array } if name == "Optional" && !*array => (
+            args.first().cloned().unwrap_or_else(|| Ty::named("Object")),
+            true,
+        ),
+        other => (other.clone(), false),
+    }
+}
+
+fn entity_body(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Named { name, args, .. } if matches!(name.as_str(), "HttpEntity" | "RequestEntity") => {
+            args.first().cloned().unwrap_or_else(|| Ty::named("Object"))
+        }
+        other => other.clone(),
+    }
+}
+
+fn parameter_required(param: &JParam, optional: bool) -> bool {
+    if optional || param.attr.keys().any(|key| key.ends_with(".defaultValue")) {
+        false
+    } else {
+        param.required_attr.unwrap_or(true)
+    }
+}
+
+fn same_signature(left: &JMethod, right: &JMethod) -> bool {
+    left.name == right.name
+        && left.params.len() == right.params.len()
+        && left
+            .params
+            .iter()
+            .zip(&right.params)
+            .all(|(left, right)| ty_key(&left.ty) == ty_key(&right.ty))
 }
 
 fn synthesize_path_params(paths: &[String], parameters: &mut Vec<Parameter>) {
@@ -3310,23 +3404,22 @@ fn inherit_members(world: &mut World) {
                 if !method.mapping.present {
                     continue;
                 }
-                let name = method.name.clone();
                 if world.types[index]
                     .methods
                     .iter()
-                    .any(|item| item.name == name)
+                    .any(|item| same_signature(item, method))
                 {
                     continue;
                 }
                 if method_updates[index]
                     .iter()
-                    .any(|item: &JMethod| item.name == name)
+                    .any(|item: &JMethod| same_signature(item, method))
                 {
                     continue;
                 }
                 notes.push(format!(
                     "inherited `{}.{}` onto `{}`",
-                    world.types[ancestor].name, name, world.types[index].name
+                    world.types[ancestor].name, method.name, world.types[index].name
                 ));
                 let mut method = method.clone();
                 method.inherited = true;
@@ -3929,6 +4022,130 @@ class OrdersController {
             "{:?}",
             api.warnings
         );
+    }
+
+    #[test]
+    fn templates_optionals_entities_and_overloads_keep_the_contract() {
+        let api = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/orders/{id:[0-9]+}/files/{*path}\")
+    String one(@org.springframework.web.bind.annotation.PathVariable long id) { return \"ok\"; }
+    @org.springframework.web.bind.annotation.GetMapping(\"/search\")
+    String search(@org.springframework.web.bind.annotation.RequestParam java.util.Optional<String> q, org.springframework.http.HttpHeaders headers, org.springframework.http.HttpMethod verb) { return \"ok\"; }
+    @org.springframework.web.bind.annotation.PostMapping(\"/draft\")
+    String draft(@org.springframework.web.bind.annotation.RequestBody(required = false) String body) { return body; }
+    @org.springframework.web.bind.annotation.PostMapping(\"/entity\")
+    String entity(org.springframework.http.HttpEntity<String> entity) { return \"ok\"; }
+}
+",
+            (2, 6),
+        );
+        let one = operation(&api, "one");
+        assert_eq!(one.paths, vec!["/orders/{id}/files/{path}".to_owned()]);
+        let id = one
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "id")
+            .unwrap();
+        let Schema::Inline(id_schema) = &id.schema else {
+            panic!("id schema");
+        };
+        assert_eq!(id_schema.constraints.pattern.as_deref(), Some("[0-9]+"));
+        let path = one
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "path")
+            .unwrap();
+        assert!(
+            path.description.contains("remainder"),
+            "{}",
+            path.description
+        );
+        assert!(
+            !one.parameters
+                .iter()
+                .any(|parameter| parameter.name.contains(':') || parameter.name.contains('*')),
+            "{:?}",
+            one.parameters
+        );
+
+        let search = operation(&api, "search");
+        assert_eq!(search.parameters.len(), 1, "{:?}", search.parameters);
+        assert_eq!(search.parameters[0].name, "q");
+        assert!(!search.parameters[0].required);
+        assert!(search.body.is_none());
+
+        let draft = operation(&api, "draft");
+        assert!(draft.body.is_some());
+        assert!(!draft.body_required);
+        let entity = operation(&api, "entity");
+        assert!(entity.body.is_some());
+        assert!(entity.body_required);
+        assert!(
+            entity
+                .parameters
+                .iter()
+                .all(|parameter| parameter.name != "entity"),
+            "{:?}",
+            entity.parameters
+        );
+
+        let document = crate::export::openapi_json(&api);
+        let parsed: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert!(
+            parsed["paths"]
+                .get("/orders/{id:[0-9]+}/files/{*path}")
+                .is_none()
+        );
+        assert_eq!(
+            parsed["paths"]["/orders/{id}/files/{path}"]["get"]["parameters"][0]["schema"]["pattern"],
+            "[0-9]+"
+        );
+        assert_eq!(
+            parsed["paths"]["/draft"]["post"]["requestBody"]["required"],
+            false
+        );
+
+        let inherited = analyze_source(
+            "\
+package shop;
+interface ItemApi {
+    @org.springframework.web.bind.annotation.GetMapping(\"/items\")
+    String list();
+    @org.springframework.web.bind.annotation.GetMapping(\"/items/{id}\")
+    String list(@org.springframework.web.bind.annotation.PathVariable String id);
+}
+@org.springframework.web.bind.annotation.RestController
+class ItemsController implements ItemApi {
+    public String list(String id) { return id; }
+}
+",
+            (8, 6),
+        );
+        let urls: Vec<_> = inherited
+            .operations
+            .iter()
+            .flat_map(|operation| operation.urls.clone())
+            .collect();
+        assert_eq!(urls, vec!["GET /items".to_owned()], "{urls:?}");
+    }
+
+    fn operation<'a>(api: &'a ApiFile, name: &str) -> &'a Operation {
+        api.operations
+            .iter()
+            .find(|operation| operation.method_name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {name}: {:?}",
+                    api.operations
+                        .iter()
+                        .map(|operation| operation.method_name.clone())
+                        .collect::<Vec<_>>()
+                )
+            })
     }
 
     #[test]

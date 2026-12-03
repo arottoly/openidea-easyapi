@@ -6,6 +6,10 @@
 - 类路径上的 `/*`、`/**` 和 `/*.html` 按 Spring 的 PathPattern 规则拼接，不再把通配符原样留在地址里。
 - 类上的 `produces` / `consumes` 会传给没有另写媒体类型的方法；方法上写了则覆盖类上的。`@Produces` 和 `@Consumes` 的位置参数会读到真正的媒体类型。
 - 同一个元素上叠了多个 Spring 映射注解时，只保留第一个，并给出警告。`params`、`headers` 和未解析的 `${...}` 也会警告，不会静默当成完整契约。
+- 路径变量 `{id:[0-9]+}` 和 `{*path}` 导出为 `{id}`、`{path}`。正则写在参数的 pattern 上，不再把 `:` 或 `*` 当成参数名。
+- `Optional` 查询参数不再被展开成名为 Optional 的参数，并且不是必填。`@RequestBody(required = false)` 在 OpenAPI 里也不是必填。`HttpEntity` / `RequestEntity` 作为请求体，而不是查询对象。
+- 实现类只覆盖同名方法中的一个重载时，接口上其余重载的映射仍会保留。`HttpHeaders`、`HttpMethod`、`MultipartHttpServletRequest` 这类注入参数不再变成查询参数。
+- Postman 会为每个动词和每条路径各写一条请求，不再只保留第一个。同一路径上重复的动词会写进 OpenAPI 的诊断，避免后一条静默覆盖前一条。
 
 ## 0.3.1
 

@@ -310,6 +310,44 @@ class UserController {
 }
 
 #[test]
+fn postman_lists_every_verb_and_openapi_reports_a_duplicate_path() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping(path = "/orders", method = {RequestMethod.GET, RequestMethod.POST})
+class OrdersController {
+    @PostMapping("/create")
+    void create() {}
+    @GetMapping("/create")
+    void again() {}
+}
+"#;
+    let api = parse(source);
+    let postman: serde_json::Value = serde_json::from_str(&postman_collection(&api)).unwrap();
+    let items = postman["item"][0]["item"].as_array().unwrap();
+    let methods: Vec<_> = items
+        .iter()
+        .map(|item| item["request"]["method"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(methods.contains(&"GET".to_owned()), "{methods:?}");
+    assert!(methods.contains(&"POST".to_owned()), "{methods:?}");
+    assert!(
+        methods
+            .iter()
+            .filter(|method| method.as_str() == "GET")
+            .count()
+            >= 2,
+        "{methods:?}"
+    );
+    let openapi: serde_json::Value = serde_json::from_str(&openapi_json(&api)).unwrap();
+    let diagnostics = openapi["info"]["x-easyapi-diagnostics"].to_string();
+    assert!(
+        diagnostics.contains("declared more than once"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn http_file_and_full_url_keep_placeholders_and_context_path() {
     let source = r#"
 import org.springframework.web.bind.annotation.*;

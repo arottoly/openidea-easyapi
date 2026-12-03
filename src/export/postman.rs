@@ -24,10 +24,14 @@ pub fn collection(api: &ApiFile) -> Value {
             .first()
             .cloned()
             .unwrap_or_else(|| operation.class_name.clone());
-        groups
-            .entry(folder)
-            .or_default()
-            .push(request_item(operation, api));
+        let blocks = super::text::blocks(operation);
+        let many = blocks.len() > 1;
+        for (verb, path) in blocks {
+            groups
+                .entry(folder.clone())
+                .or_default()
+                .push(request_item(operation, api, verb, &path, many));
+        }
     }
     let item = groups
         .into_iter()
@@ -46,13 +50,13 @@ pub fn collection(api: &ApiFile) -> Value {
     })
 }
 
-fn request_item(operation: &Operation, api: &ApiFile) -> Value {
-    let verb = operation
-        .http_methods
-        .first()
-        .copied()
-        .unwrap_or(HttpMethod::Get);
-    let path = operation.paths.first().map(String::as_str).unwrap_or("/");
+fn request_item(
+    operation: &Operation,
+    api: &ApiFile,
+    verb: HttpMethod,
+    path: &str,
+    many: bool,
+) -> Value {
     let mut headers = Vec::new();
     if operation.authenticated {
         headers.push(json!({"key": "Authorization", "value": "Bearer {{token}}"}));
@@ -111,8 +115,18 @@ fn request_item(operation: &Operation, api: &ApiFile) -> Value {
             }),
         );
     }
+    let summary = if operation.summary.is_empty() {
+        operation.method_name.clone()
+    } else {
+        operation.summary.clone()
+    };
+    let name = if many {
+        format!("{summary} {} {path}", verb.as_str())
+    } else {
+        summary
+    };
     json!({
-        "name": if operation.summary.is_empty() { operation.method_name.clone() } else { operation.summary.clone() },
+        "name": name,
         "request": Value::Object(request),
     })
 }

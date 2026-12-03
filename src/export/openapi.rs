@@ -16,6 +16,7 @@ pub fn openapi_yaml(api: &ApiFile) -> String {
 
 pub fn openapi_value(api: &ApiFile) -> Value {
     let mut paths = Map::new();
+    let mut collisions = Vec::new();
     for operation in &api.operations {
         let verbs = if operation.http_methods.is_empty() {
             vec![HttpMethod::Get]
@@ -28,10 +29,13 @@ pub fn openapi_value(api: &ApiFile) -> Value {
                 .or_insert_with(|| Value::Object(Map::new()));
             let Value::Object(item) = item else { continue };
             for verb in &verbs {
-                item.insert(
-                    verb.as_str().to_lowercase(),
-                    operation_value(api, operation, *verb),
-                );
+                let key = verb.as_str().to_lowercase();
+                if item.contains_key(&key) {
+                    collisions.push(format!(
+                        "{key} {path} is declared more than once; the OpenAPI document keeps the last operation"
+                    ));
+                }
+                item.insert(key, operation_value(api, operation, *verb));
             }
         }
     }
@@ -56,19 +60,21 @@ pub fn openapi_value(api: &ApiFile) -> Value {
     components.insert("schemas".into(), Value::Object(schemas));
     json!({
         "openapi": "3.0.3",
-        "info": info_value(api),
+        "info": info_value(api, &collisions),
         "servers": [{"url": api.server}],
         "paths": Value::Object(paths),
         "components": Value::Object(components),
     })
 }
 
-fn info_value(api: &ApiFile) -> Value {
+fn info_value(api: &ApiFile, collisions: &[String]) -> Value {
     let mut info = Map::new();
     info.insert("title".into(), json!(api.title));
     info.insert("version".into(), json!(api.version));
-    if !api.warnings.is_empty() {
-        info.insert("x-easyapi-diagnostics".into(), json!(api.warnings));
+    let mut diagnostics = api.warnings.clone();
+    diagnostics.extend(collisions.iter().cloned());
+    if !diagnostics.is_empty() {
+        info.insert("x-easyapi-diagnostics".into(), json!(diagnostics));
     }
     Value::Object(info)
 }
@@ -129,7 +135,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
         value.insert(
             "requestBody".into(),
             json!({
-                "required": true,
+                "required": operation.body_required,
                 "content": content_object(&operation.body_content, body, &example)
             }),
         );
