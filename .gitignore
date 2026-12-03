@@ -6,3 +6,4 @@
 *.key
 *.oiplugin
 SHA256SUMS
+testdata/spring628/oracle-src/target/
