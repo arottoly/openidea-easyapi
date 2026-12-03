@@ -1,0 +1,181 @@
+# EasyApi — phase 1, built against OpenIDEA 0.1.56 (plugin API 1.19).
+id = "easyapi"
+name = "EasyApi"
+version = "0.1.0"
+description = "Copies the Spring MVC URL of the Java method at the caret. Later phases export and upload the same parsed API."
+authors = ["EasyApi contributors"]
+license = "Apache-2.0"
+change-notes = "0.1.0 — editor menu, locate the controller method at the caret, and copy its API URL."
+categories = ["tools"]
+icon = "icon.svg"
+engines.openidea = "^1.19"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["editor.read", "clipboard"]
+
+[capabilities.reasons]
+"editor.read" = "Read the focused Java file and the caret so the Spring mapping around the caret can be parsed."
+"clipboard" = "Copy the API URL of that mapping onto the clipboard."
+
+[[contributes.commands]]
+id = "call-api"
+title = "Call API"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "preview-api"
+title = "Preview API"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "upload-apifox"
+title = "Upload to Apifox"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "upload-yapi"
+title = "Upload to YApi"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "export-openapi-json"
+title = "Export OpenAPI (JSON)"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "export-openapi-yaml"
+title = "Export OpenAPI (YAML)"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "export-markdown"
+title = "Export Markdown"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-api-url"
+title = "Copy API URL"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-curl"
+title = "Copy cURL"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-request-json"
+title = "Copy Request JSON"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-response-json"
+title = "Copy Response JSON"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-dto-json"
+title = "Copy DTO as JSON"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.commands]]
+id = "copy-dto-schema"
+title = "Copy DTO as JSON Schema"
+category = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "call-api"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "preview-api"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "upload-apifox"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "upload-yapi"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-openapi-json"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-openapi-yaml"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-markdown"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-api-url"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-curl"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-request-json"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-response-json"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-dto-json"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-dto-schema"
+submenu = "EasyApi"
+when = "editorLangId == java"
+
+[[contributes.keymaps]]
+command = "copy-api-url"
+key = "Ctrl+Alt+U"
+mac = "Meta+Alt+U"

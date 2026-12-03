@@ -1,0 +1,8 @@
+PUT /v1/orders
+PATCH /v1/orders
+PUT /v1/orders/{id}
+PATCH /v1/orders/{id}
+PUT /v2/orders
+PATCH /v2/orders
+PUT /v2/orders/{id}
+PATCH /v2/orders/{id}

@@ -1,0 +1,1 @@
+`helper` is not a Spring MVC endpoint. Phase 1 recognizes @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, and @PatchMapping. Custom composed annotations are not expanded yet.
