@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.3.1
+
+- 类上的 HTTP 方法会传给没有写动词的方法。导出、上传和调用使用同一份有效动词，不再把继承来的 POST 写成 GET。
+
 ## 0.3.0
 
 - 插件 ID 为 `arottoly.easyapi`。菜单可见性使用 `plugin.arottoly.easyapi.target`。

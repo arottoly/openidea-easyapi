@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::model::{
     ApiFile, Constraints, Field, HttpMethod, Operation, ParamIn, Parameter, Schema, SchemaBody,
 };
-use crate::spring::{self, format_urls};
+use crate::spring::{self, effective_methods, format_url_lines};
 
 /// `load` returns every file whose public type has this simple name.
 /// An empty list means the type is not in the project.
@@ -1163,12 +1163,8 @@ fn operation_of(
     } else {
         ty.class_paths.clone()
     };
-    let urls = format_urls(
-        &class_paths,
-        &ty.class_methods,
-        &method.mapping.paths,
-        &method.mapping.methods,
-    )?;
+    let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods)?;
+    let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods);
     let paths = urls
         .iter()
         .map(|line| {
@@ -1281,7 +1277,7 @@ fn operation_of(
         id: format!("{}.{}", ty.name, method.name),
         class_name: ty.name.clone(),
         method_name: method.name.clone(),
-        http_methods: method.mapping.methods.clone(),
+        http_methods,
         paths,
         urls,
         summary: if method.summary.is_empty() {

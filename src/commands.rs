@@ -1272,6 +1272,87 @@ class Health {
         );
     }
 
+    #[test]
+    fn class_level_post_is_exported_and_uploaded_as_post() {
+        assert_orders_post(class_post_source(false));
+        assert_orders_post(class_post_source(true));
+    }
+
+    fn assert_orders_post(source: &str) {
+        let host = MockHost::install().with_capabilities(&[
+            "editor.read",
+            "clipboard",
+            "project.read",
+            "project.write",
+            "secrets",
+            "net:api.apifox.com",
+        ]);
+        host.declare_secret("apifox-token");
+        host.set_secret("apifox-token", "test-token");
+        host.add_file(
+            "/project/.easy-api.yaml",
+            "apifox:\n  projectId: \"42\"\n  overwrite: OVERWRITE_EXISTING\n",
+        );
+        host.open_editor(
+            "/project/src/OrdersController.java",
+            "java",
+            source,
+            &[(5, 18, 5, 18)],
+        );
+        host.answer_next_prompt(Some(&["ok"]));
+        let json = run("export-openapi-json", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let path = &parsed["paths"]["/orders/create"];
+        assert!(path.get("get").is_none(), "{path}");
+        assert_eq!(path["post"]["operationId"], "OrdersController_create_POST");
+
+        host.answer_next_prompt(Some(&["ok"]));
+        host.on_fetch(|request| {
+            let raw = String::from_utf8(request.body.clone().unwrap()).unwrap();
+            let envelope: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let document: serde_json::Value =
+                serde_json::from_str(envelope["input"].as_str().unwrap()).unwrap();
+            let path = &document["paths"]["/orders/create"];
+            assert!(path.get("get").is_none(), "{document}");
+            assert_eq!(path["post"]["operationId"], "OrdersController_create_POST");
+            Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            })
+        });
+        let message = run("upload-apifox", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(message, "Uploaded to Apifox (200).");
+    }
+
+    fn class_post_source(explicit_method: bool) -> &'static str {
+        if explicit_method {
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", method=org.springframework.web.bind.annotation.RequestMethod.POST)
+class OrdersController {
+    @org.springframework.web.bind.annotation.PostMapping(\"/create\")
+    public String create() { return \"ok\"; }
+}
+"
+        } else {
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", method=org.springframework.web.bind.annotation.RequestMethod.POST)
+class OrdersController {
+    @org.springframework.web.bind.annotation.RequestMapping(\"/create\")
+    public String create() { return \"ok\"; }
+}
+"
+        }
+    }
+
     fn preview_source() -> &'static str {
         "\
 package shop;

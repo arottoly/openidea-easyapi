@@ -1,12 +1,12 @@
 # EasyApi, built against OpenIDEA 0.1.56 (plugin API 1.19).
 id = "arottoly.easyapi"
 name = "EasyApi"
-version = "0.3.0"
+version = "0.3.1"
 description = "Parses the Java method at the caret and copies, previews, exports, or uploads that API."
 authors = ["arotto"]
 license = "Apache-2.0"
 homepage = "https://github.com/arottoly/openidea-easyapi"
-change-notes = "0.3.0 — Export profiles, upload strategies, Javadoc tags, example modes, Fields to TypeScript/YAML/Markdown/XML, copy path/URL/signature, inspect, Postman, Feign, and JAX-RS. Context menus are one level, which is what the SDK allows."
+change-notes = "0.3.1 — A class-level HTTP method is kept when the method mapping names none. Export, upload, and call use that verb."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.19"

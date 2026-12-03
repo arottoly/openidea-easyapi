@@ -62,17 +62,17 @@ pub fn combine_paths(class_path: &str, method_path: &str) -> String {
     ensure_leading_slash(&combined)
 }
 
-/// One URL line per path, and per HTTP method on that path.
+/// URL lines for verbs already chosen by [`effective_methods`].
 ///
-/// An empty method list is `*`, meaning `@RequestMapping` named no verb.
+/// An empty verb list is `*`: neither the class nor the method named a verb.
 /// Class-level verbs apply only when the method annotation names none.
-/// When both name verbs, the method keeps the intersection, in method order.
-pub fn format_urls(
+/// When both name verbs, [`effective_methods`] keeps the intersection, in method order.
+/// `Operation.http_methods` stores that same list.
+pub fn format_url_lines(
     class_paths: &[String],
-    class_methods: &[HttpMethod],
     method_paths: &[String],
-    method_methods: &[HttpMethod],
-) -> Result<Vec<String>, String> {
+    verbs: &[HttpMethod],
+) -> Vec<String> {
     let classes = if class_paths.is_empty() {
         &[String::new()][..]
     } else {
@@ -83,7 +83,6 @@ pub fn format_urls(
     } else {
         method_paths
     };
-    let verbs = effective_methods(class_methods, method_methods)?;
     let mut urls = Vec::new();
     for class_path in classes {
         for method_path in methods_paths {
@@ -91,16 +90,16 @@ pub fn format_urls(
             if verbs.is_empty() {
                 push_unique(&mut urls, format!("* {path}"));
             } else {
-                for verb in &verbs {
+                for verb in verbs {
                     push_unique(&mut urls, format!("{} {path}", verb.as_str()));
                 }
             }
         }
     }
-    Ok(urls)
+    urls
 }
 
-fn effective_methods(
+pub fn effective_methods(
     class_methods: &[HttpMethod],
     method_methods: &[HttpMethod],
 ) -> Result<Vec<HttpMethod>, String> {
@@ -167,25 +166,21 @@ mod tests {
 
     #[test]
     fn class_verb_fills_in_a_request_mapping_without_one() {
-        let urls = format_urls(
-            &["/api".into()],
-            &[HttpMethod::Get],
-            &["/users".into()],
-            &[],
-        )
-        .unwrap();
+        let verbs = effective_methods(&[HttpMethod::Get], &[]).unwrap();
+        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs);
+        assert_eq!(verbs, vec![HttpMethod::Get]);
         assert_eq!(urls, vec!["GET /api/users".to_owned()]);
     }
 
     #[test]
     fn both_verbs_keep_the_intersection_in_method_order() {
-        let urls = format_urls(
-            &["/api".into()],
+        let verbs = effective_methods(
             &[HttpMethod::Get, HttpMethod::Post],
-            &["/users".into()],
             &[HttpMethod::Post, HttpMethod::Put, HttpMethod::Get],
         )
         .unwrap();
+        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs);
+        assert_eq!(verbs, vec![HttpMethod::Post, HttpMethod::Get]);
         assert_eq!(
             urls,
             vec!["POST /api/users".to_owned(), "GET /api/users".to_owned()]
