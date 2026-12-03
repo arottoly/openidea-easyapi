@@ -1,7 +1,4 @@
-//! EasyApi: locate a Spring MVC method in the focused Java editor and copy its URL.
-//!
-//! Phase 1 reads one file. Export, upload, and project rules are later phases;
-//! their modules are reserved so every channel can share [`model`] once it exists.
+//! EasyApi: parse a Spring MVC method and copy, export, preview, or upload it.
 
 mod commands;
 mod config;
@@ -11,7 +8,9 @@ mod java;
 mod model;
 mod spring;
 
-use openidea_plugin::{Error, Invocation, Plugin, register_plugin};
+use openidea_plugin::{
+    Error, Invocation, Plugin, endpoints::Endpoint, endpoints::EndpointsProvider, register_plugin,
+};
 
 #[derive(Default)]
 struct EasyApi;
@@ -27,4 +26,10 @@ impl Plugin for EasyApi {
     }
 }
 
-register_plugin!(EasyApi);
+impl EndpointsProvider for EasyApi {
+    fn endpoints(&mut self, ctx: &Invocation) -> Result<Vec<Endpoint>, Error> {
+        commands::endpoints(ctx)
+    }
+}
+
+register_plugin!(EasyApi, endpoints);

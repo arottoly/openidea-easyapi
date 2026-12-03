@@ -1,0 +1,320 @@
+//! OpenAPI 3.0.3 from the shared parse.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use crate::model::{ApiFile, HttpMethod, InlineSchema, Operation, ParamIn, Schema, SchemaBody};
+
+pub fn openapi_json(api: &ApiFile) -> String {
+    serde_json::to_string_pretty(&openapi_value(api)).unwrap_or_else(|_| "{}".into())
+}
+
+pub fn openapi_yaml(api: &ApiFile) -> String {
+    to_yaml(&openapi_value(api), 0)
+}
+
+pub fn openapi_value(api: &ApiFile) -> Value {
+    let mut paths = Map::new();
+    for operation in &api.operations {
+        let verbs = if operation.http_methods.is_empty() {
+            vec![HttpMethod::Get]
+        } else {
+            operation.http_methods.clone()
+        };
+        for path in &operation.paths {
+            let item = paths
+                .entry(path.clone())
+                .or_insert_with(|| Value::Object(Map::new()));
+            let Value::Object(item) = item else { continue };
+            for verb in &verbs {
+                item.insert(
+                    verb.as_str().to_lowercase(),
+                    operation_value(api, operation, *verb),
+                );
+            }
+        }
+    }
+    let mut schemas = Map::new();
+    for (name, schema) in &api.schemas {
+        schemas.insert(name.clone(), component(schema));
+    }
+    let mut components = Map::new();
+    if api
+        .operations
+        .iter()
+        .any(|operation| operation.authenticated)
+    {
+        components.insert(
+            "securitySchemes".into(),
+            json!({"bearerAuth": {"type": "http", "scheme": "bearer"}}),
+        );
+    }
+    components.insert("schemas".into(), Value::Object(schemas));
+    json!({
+        "openapi": "3.0.3",
+        "info": {"title": api.title, "version": api.version},
+        "servers": [{"url": api.server}],
+        "paths": Value::Object(paths),
+        "components": Value::Object(components),
+    })
+}
+
+fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Value {
+    let mut value = Map::new();
+    value.insert(
+        "operationId".into(),
+        json!(format!(
+            "{}_{}_{}",
+            operation.class_name,
+            operation.method_name,
+            verb.as_str()
+        )),
+    );
+    value.insert("summary".into(), json!(operation.summary));
+    if !operation.description.is_empty() {
+        value.insert("description".into(), json!(operation.description));
+    }
+    value.insert("tags".into(), json!(operation.tags));
+    if operation.deprecated {
+        value.insert("deprecated".into(), Value::Bool(true));
+    }
+    if operation.authenticated {
+        value.insert("security".into(), json!([{"bearerAuth": []}]));
+    }
+    let parameters: Vec<Value> = operation
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let mut item = Map::new();
+            item.insert("name".into(), json!(parameter.name));
+            item.insert(
+                "in".into(),
+                json!(match parameter.location {
+                    ParamIn::Path => "path",
+                    ParamIn::Query => "query",
+                    ParamIn::Header => "header",
+                }),
+            );
+            item.insert(
+                "required".into(),
+                Value::Bool(parameter.required || parameter.location == ParamIn::Path),
+            );
+            if !parameter.description.is_empty() {
+                item.insert("description".into(), json!(parameter.description));
+            }
+            item.insert("schema".into(), schema_value(&parameter.schema));
+            Value::Object(item)
+        })
+        .collect();
+    if !parameters.is_empty() {
+        value.insert("parameters".into(), Value::Array(parameters));
+    }
+    if let Some(body) = &operation.body {
+        let example = example_of(body, &api.schemas);
+        value.insert(
+            "requestBody".into(),
+            json!({
+                "required": true,
+                "content": {"application/json": {"schema": schema_value(body), "example": example}}
+            }),
+        );
+    }
+    let responses = if let Some(response) = &operation.response {
+        json!({
+            "200": {
+                "description": "OK",
+                "content": {"application/json": {"schema": schema_value(response), "example": example_of(response, &api.schemas)}}
+            }
+        })
+    } else {
+        json!({"204": {"description": "No Content"}})
+    };
+    value.insert("responses".into(), responses);
+    Value::Object(value)
+}
+
+fn example_of(schema: &Schema, schemas: &BTreeMap<String, Schema>) -> Value {
+    let mut warnings = Vec::new();
+    crate::model::example(schema, schemas, &mut Vec::new(), &mut warnings)
+}
+
+pub fn schema_value(schema: &Schema) -> Value {
+    match schema {
+        Schema::Ref(name) => json!({"$ref": format!("#/components/schemas/{name}")}),
+        Schema::Inline(schema) => component_inline(schema),
+    }
+}
+
+fn component(schema: &Schema) -> Value {
+    match schema {
+        Schema::Ref(name) => json!({"$ref": format!("#/components/schemas/{name}")}),
+        Schema::Inline(schema) => component_inline(schema),
+    }
+}
+
+fn component_inline(schema: &InlineSchema) -> Value {
+    let mut value = Map::new();
+    if let Some(description) = &schema.description {
+        value.insert("description".into(), json!(description));
+    }
+    if schema.nullable {
+        value.insert("nullable".into(), Value::Bool(true));
+    }
+    match &schema.body {
+        SchemaBody::String => {
+            value.insert("type".into(), json!("string"));
+        }
+        SchemaBody::Integer => {
+            value.insert("type".into(), json!("integer"));
+        }
+        SchemaBody::Number => {
+            value.insert("type".into(), json!("number"));
+        }
+        SchemaBody::Boolean => {
+            value.insert("type".into(), json!("boolean"));
+        }
+        SchemaBody::Enum(items) => {
+            value.insert("type".into(), json!("string"));
+            value.insert("enum".into(), json!(items));
+        }
+        SchemaBody::Object { fields } => {
+            value.insert("type".into(), json!("object"));
+            let mut properties = Map::new();
+            let mut required = Vec::new();
+            for field in fields {
+                properties.insert(field.name.clone(), schema_value(&field.schema));
+                if field.required {
+                    required.push(Value::String(field.name.clone()));
+                }
+            }
+            value.insert("properties".into(), Value::Object(properties));
+            if !required.is_empty() {
+                value.insert("required".into(), Value::Array(required));
+            }
+        }
+        SchemaBody::Array(item) => {
+            value.insert("type".into(), json!("array"));
+            value.insert("items".into(), schema_value(item));
+        }
+        SchemaBody::Map(item) => {
+            value.insert("type".into(), json!("object"));
+            value.insert("additionalProperties".into(), schema_value(item));
+        }
+        SchemaBody::Unresolved(name) => {
+            value.insert("type".into(), json!("object"));
+            value.insert(
+                "description".into(),
+                json!(format!("unresolved type `{name}`")),
+            );
+        }
+    }
+    let constraints = &schema.constraints;
+    if let Some(min) = constraints.min_length {
+        value.insert("minLength".into(), json!(min));
+    }
+    if let Some(max) = constraints.max_length {
+        value.insert("maxLength".into(), json!(max));
+    }
+    if let Some(min) = constraints.minimum {
+        value.insert("minimum".into(), json!(min));
+        if constraints.exclusive_minimum {
+            value.insert("exclusiveMinimum".into(), Value::Bool(true));
+        }
+    }
+    if let Some(max) = constraints.maximum {
+        value.insert("maximum".into(), json!(max));
+        if constraints.exclusive_maximum {
+            value.insert("exclusiveMaximum".into(), Value::Bool(true));
+        }
+    }
+    if let Some(pattern) = &constraints.pattern {
+        value.insert("pattern".into(), json!(pattern));
+    }
+    if let Some(format) = &constraints.format {
+        value.insert("format".into(), json!(format));
+    }
+    Value::Object(value)
+}
+
+fn to_yaml(value: &Value, indent: usize) -> String {
+    match value {
+        Value::Object(map) if map.is_empty() => "{}\n".into(),
+        Value::Array(items) if items.is_empty() => "[]\n".into(),
+        Value::Object(map) => {
+            let mut out = String::new();
+            let pad = " ".repeat(indent);
+            for (key, child) in map {
+                match child {
+                    Value::Object(nested) if !nested.is_empty() => {
+                        out.push_str(&format!(
+                            "{pad}{}:\n{}",
+                            yaml_key(key),
+                            to_yaml(child, indent + 2)
+                        ));
+                    }
+                    Value::Array(items) if !items.is_empty() => {
+                        out.push_str(&format!("{pad}{}:\n", yaml_key(key)));
+                        for item in items {
+                            if matches!(item, Value::Object(_) | Value::Array(_)) {
+                                let rendered = to_yaml(item, indent + 2);
+                                let mut lines = rendered.lines();
+                                if let Some(first) = lines.next() {
+                                    out.push_str(&format!("{pad}- {}\n", first.trim_start()));
+                                }
+                                for line in lines {
+                                    out.push_str(&format!("{pad}  {line}\n"));
+                                }
+                            } else {
+                                out.push_str(&format!("{pad}- {}\n", scalar(item)));
+                            }
+                        }
+                    }
+                    _ => out.push_str(&format!("{pad}{}: {}\n", yaml_key(key), scalar(child))),
+                }
+            }
+            out
+        }
+        other => format!("{}\n", scalar(other)),
+    }
+}
+
+fn yaml_key(key: &str) -> String {
+    if key
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        key.to_owned()
+    } else {
+        format!("\"{}\"", key.replace('"', "\\\""))
+    }
+}
+
+fn scalar(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::String(value) => quote(value),
+        Value::Array(_) | Value::Object(_) => quote(&value.to_string()),
+    }
+}
+
+fn quote(value: &str) -> String {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || "{}[]&*#?|>!%@`'\",:".contains(ch))
+        || matches!(value, "null" | "true" | "false" | "yes" | "no")
+    {
+        format!(
+            "\"{}\"",
+            value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        )
+    } else {
+        value.to_owned()
+    }
+}

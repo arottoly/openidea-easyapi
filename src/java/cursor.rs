@@ -1,6 +1,5 @@
 //! Editor coordinates: 0-based lines, UTF-16 columns, the same as OpenIDEA selections.
 
-#[cfg(test)]
 use openidea_plugin::Position;
 
 /// Byte offset of `pos`. A column past the end of the line is clamped to that
@@ -24,7 +23,6 @@ pub fn offset(text: &str, line: u32, character: u32) -> Option<usize> {
 }
 
 /// Position of byte `at`, clamped into `text`.
-#[cfg(test)]
 pub fn position(text: &str, at: usize) -> Position {
     let at = at.min(text.len());
     let before = &text[..at];

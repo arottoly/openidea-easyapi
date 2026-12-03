@@ -1,17 +1,15 @@
-//! Locate the Spring mapping at an editor caret.
+//! Tree-sitter Java: mappings, string constants, and the method at a caret.
 //!
-//! The tree comes from Tree-sitter Java. A caret in the method's Javadoc counts,
-//! because comments sit outside the method node. String constants are resolved
-//! only inside this file: a constant in another compilation unit is reported,
-//! not guessed.
+//! A caret in the method's Javadoc counts, because comments sit outside the
+//! method node. String constants in another file are loaded by the caller
+//! before these functions run.
 
-use crate::java::cursor::offset;
-use crate::model::{HttpMethod, LocatedApi};
+use crate::model::HttpMethod;
 use crate::spring::{self, MethodSpec};
 use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser};
 
-const TYPE_KINDS: &[&str] = &[
+pub(crate) const TYPE_KINDS: &[&str] = &[
     "class_declaration",
     "record_declaration",
     "interface_declaration",
@@ -19,84 +17,31 @@ const TYPE_KINDS: &[&str] = &[
     "annotation_type_declaration",
 ];
 
-/// The controller method containing `(line, character)`, and its URL lines.
-pub fn locate(source: &str, line: u32, character: u32) -> Result<LocatedApi, String> {
-    let byte = offset(source, line, character)
-        .ok_or_else(|| "the caret is past the end of the file".to_owned())?;
+pub(crate) fn parse_tree(source: &str) -> Result<tree_sitter::Tree, String> {
     let mut parser = Parser::new();
     let language: tree_sitter::Language = tree_sitter_java::LANGUAGE.into();
     parser
         .set_language(&language)
         .map_err(|err| format!("tree-sitter Java failed to load: {err}"))?;
-    let tree = parser
+    parser
         .parse(source, None)
-        .ok_or_else(|| "tree-sitter produced no Java tree".to_owned())?;
-    let root = tree.root_node();
-    let Some(method) = method_at(root, byte, source) else {
-        return Err(not_in_method(root, byte, source));
-    };
-    let method_name = node_text(
-        method
-            .child_by_field_name("name")
-            .ok_or_else(|| missing(method, "method name"))?,
-        source,
-    )
-    .to_owned();
-    let class_node =
-        enclosing_type(method).ok_or_else(|| format!("`{method_name}` is not inside a class"))?;
-    let class_name = node_text(
-        class_node
-            .child_by_field_name("name")
-            .ok_or_else(|| missing(class_node, "type name"))?,
-        source,
-    )
-    .to_owned();
-    let scope = constants(root, source);
-    let enclosing = enclosing_names(method, source);
-    let class_mapping = read_mapping(class_node, source, &scope, &enclosing)?;
-    let method_mapping = read_mapping(method, source, &scope, &enclosing)?;
-    if !method_mapping.present {
-        return Err(format!(
-            "`{method_name}` is not a Spring MVC endpoint. Phase 1 recognizes @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, and @PatchMapping. Custom composed annotations are not expanded yet."
-        ));
-    }
-    let urls = spring::format_urls(
-        &class_mapping.paths,
-        &class_mapping.methods,
-        &method_mapping.paths,
-        &method_mapping.methods,
-    )?;
-    let mut warnings = Vec::new();
-    if method.has_error() {
-        warnings.push(
-            "this method has a syntax error; the URL uses only the mapping syntax that parsed"
-                .to_owned(),
-        );
-    }
-    if !has_stereotype(class_node, source) {
-        warnings.push(format!(
-            "`{class_name}` is not annotated with @Controller or @RestController"
-        ));
-    }
-    Ok(LocatedApi {
-        class_name,
-        method_name,
-        urls,
-        warnings,
-    })
+        .ok_or_else(|| "tree-sitter produced no Java tree".to_owned())
 }
 
-struct Mapping {
-    present: bool,
-    paths: Vec<String>,
-    methods: Vec<HttpMethod>,
+#[derive(Clone)]
+pub(crate) struct Mapping {
+    pub present: bool,
+    pub paths: Vec<String>,
+    pub methods: Vec<HttpMethod>,
 }
 
-fn read_mapping(
+pub(crate) fn read_mapping(
     node: Node,
     source: &str,
     scope: &Scope,
     enclosing: &[String],
+    root: Node,
+    stack: &mut Vec<String>,
 ) -> Result<Mapping, String> {
     let mut mapping = Mapping {
         present: false,
@@ -105,25 +50,77 @@ fn read_mapping(
     };
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
-        let Some(spec) = spring::mapping_spec(&simple) else {
+        if let Some(spec) = spring::mapping_spec(&simple) {
+            mapping.present = true;
+            let (paths, methods) = annotation_arguments(annotation, source, scope, enclosing)?;
+            if paths.is_empty() {
+                mapping.paths.push(String::new());
+            } else {
+                mapping.paths.extend(paths);
+            }
+            match spec {
+                MethodSpec::Fixed(verb) => mapping.methods.push(verb),
+                MethodSpec::FromAttribute => mapping.methods.extend(methods),
+            }
+            continue;
+        }
+        if stack.iter().any(|seen| seen == &simple) {
+            continue;
+        }
+        let Some(decl) = annotation_declaration(root, &simple, source) else {
             continue;
         };
+        stack.push(simple);
+        let meta = read_mapping(
+            decl,
+            source,
+            scope,
+            &enclosing_names(decl, source),
+            root,
+            stack,
+        )?;
+        stack.pop();
+        if !meta.present {
+            continue;
+        }
         mapping.present = true;
-        let (paths, methods) = annotation_arguments(annotation, source, scope, enclosing)?;
+        let (paths, _) = annotation_arguments(annotation, source, scope, enclosing)?;
         if paths.is_empty() {
-            mapping.paths.push(String::new());
+            mapping.paths.extend(meta.paths);
         } else {
             mapping.paths.extend(paths);
         }
-        match spec {
-            MethodSpec::Fixed(verb) => mapping.methods.push(verb),
-            MethodSpec::FromAttribute => mapping.methods.extend(methods),
+        if mapping.methods.is_empty() {
+            mapping.methods.extend(meta.methods);
         }
     }
     Ok(mapping)
 }
 
-fn annotation_arguments(
+pub(crate) fn annotation_declaration<'a>(
+    root: Node<'a>,
+    simple: &str,
+    source: &str,
+) -> Option<Node<'a>> {
+    fn walk<'a>(node: Node<'a>, simple: &str, source: &str) -> Option<Node<'a>> {
+        if node.kind() == "annotation_type_declaration"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|name| node_text(name, source) == simple)
+        {
+            return Some(node);
+        }
+        for (_, child) in children(node) {
+            if let Some(found) = walk(child, simple, source) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    walk(root, simple, source)
+}
+
+pub(crate) fn annotation_arguments(
     annotation: Node,
     source: &str,
     scope: &Scope,
@@ -236,7 +233,7 @@ enum Expr {
     Invalid(String),
 }
 
-struct Scope {
+pub(crate) struct Scope {
     by_key: BTreeMap<(String, String), Vec<Constant>>,
 }
 
@@ -248,7 +245,13 @@ struct Constant {
     enclosing: Vec<String>,
 }
 
-fn constants(root: Node, source: &str) -> Scope {
+pub(crate) fn merge_scope(into: &mut Scope, extra: Scope) {
+    for (key, values) in extra.by_key {
+        into.by_key.entry(key).or_default().extend(values);
+    }
+}
+
+pub(crate) fn constants(root: Node, source: &str) -> Scope {
     let mut scope = Scope {
         by_key: BTreeMap::new(),
     };
@@ -603,7 +606,7 @@ fn as_path(value: &str) -> String {
         .to_owned()
 }
 
-fn method_at<'a>(root: Node<'a>, byte: usize, source: &str) -> Option<Node<'a>> {
+pub(crate) fn method_at<'a>(root: Node<'a>, byte: usize, source: &str) -> Option<Node<'a>> {
     if let Some(method) = innermost(root, byte, "method_declaration") {
         return Some(method);
     }
@@ -637,19 +640,6 @@ fn next_method(root: Node, after: usize) -> Option<Node> {
     let mut best = None;
     search(root, after, &mut best);
     best
-}
-
-fn not_in_method(root: Node, byte: usize, source: &str) -> String {
-    match innermost_kind(root, byte, TYPE_KINDS) {
-        Some(ty) => {
-            let name = ty
-                .child_by_field_name("name")
-                .map(|name| node_text(name, source))
-                .unwrap_or("?");
-            format!("the caret is not inside a method of `{name}`")
-        }
-        None => "the caret is not inside a method".to_owned(),
-    }
 }
 
 fn innermost<'a>(node: Node<'a>, byte: usize, kind: &str) -> Option<Node<'a>> {
@@ -698,7 +688,7 @@ fn trivia(gap: &str) -> bool {
     true
 }
 
-fn annotations(node: Node) -> Vec<Node> {
+pub(crate) fn annotations(node: Node) -> Vec<Node> {
     let Some(modifiers) = modifiers_of(node) else {
         return Vec::new();
     };
@@ -709,20 +699,14 @@ fn annotations(node: Node) -> Vec<Node> {
         .collect()
 }
 
-fn has_stereotype(node: Node, source: &str) -> bool {
-    annotations(node)
-        .into_iter()
-        .any(|annotation| spring::is_controller_stereotype(&annotation_name(annotation, source)))
-}
-
-fn annotation_name(annotation: Node, source: &str) -> String {
+pub(crate) fn annotation_name(annotation: Node, source: &str) -> String {
     match annotation.child_by_field_name("name") {
         Some(name) => last_identifier(name, source),
         None => last_identifier(annotation, source),
     }
 }
 
-fn enclosing_type(node: Node) -> Option<Node> {
+pub(crate) fn enclosing_type(node: Node) -> Option<Node> {
     let mut current = node.parent();
     while let Some(candidate) = current {
         if TYPE_KINDS.contains(&candidate.kind()) {
@@ -763,7 +747,7 @@ fn has_keyword(node: Node, keyword: &str) -> bool {
         .any(|(_, child)| child.kind() == keyword)
 }
 
-fn last_identifier(node: Node, source: &str) -> String {
+pub(crate) fn last_identifier(node: Node, source: &str) -> String {
     if node.kind() == "identifier" || node.kind() == "type_identifier" {
         return node_text(node, source).to_owned();
     }
@@ -798,7 +782,7 @@ fn dotted_name(node: Node, source: &str) -> String {
 
 /// Tree-sitter supertype rules can wrap the concrete node. Step through a
 /// single-child wrapper so callers see `string_literal`, not `expression`.
-fn visible(node: Node) -> Node {
+pub(crate) fn visible(node: Node) -> Node {
     let mut current = node;
     while matches!(
         current.kind(),
@@ -817,7 +801,7 @@ fn visible(node: Node) -> Node {
     current
 }
 
-fn children(node: Node) -> Vec<(Option<&'static str>, Node)> {
+pub(crate) fn children(node: Node) -> Vec<(Option<&'static str>, Node)> {
     let mut cursor = node.walk();
     let mut out = Vec::new();
     if cursor.goto_first_child() {
@@ -831,7 +815,7 @@ fn children(node: Node) -> Vec<(Option<&'static str>, Node)> {
     out
 }
 
-fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
+pub(crate) fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
     node.utf8_text(source.as_bytes()).unwrap_or("")
 }
 

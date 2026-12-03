@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "serverBaseUrl": {
+      "type": "string",
+      "title": "API server",
+      "description": "Base URL used by Call API, cURL, and the HTTP request. A server value in .easy-api.yaml is used instead when it is not the default.",
+      "default": "http://localhost:8080"
+    },
+    "docTitle": {
+      "type": "string",
+      "title": "Document title",
+      "description": "OpenAPI info.title when .easy-api.yaml does not set one.",
+      "default": "API"
+    },
+    "apifoxProjectId": {
+      "type": "string",
+      "title": "Apifox project id",
+      "description": "Used when .easy-api.yaml has no apifox.projectId. The access token is the apifox-token secret, not a setting.",
+      "default": ""
+    },
+    "yapiServer": {
+      "type": "string",
+      "title": "YApi server",
+      "description": "Used when .easy-api.yaml has no yapi.server. Example: https://yapi.example.com. The project token is asked on each upload.",
+      "default": ""
+    }
+  }
+}

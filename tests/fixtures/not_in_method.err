@@ -1,1 +1,1 @@
-the caret is not inside a method of `BookController`
+`BookController` has no Spring MVC endpoint

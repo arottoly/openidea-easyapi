@@ -1,13 +1,12 @@
-//! Java syntax needed to find the method at the caret.
+//! Java syntax for the method at the caret and the types it names.
 //!
 //! Tree-sitter Java builds the tree. Positions match the editor: 0-based lines
-//! and UTF-16 columns. This is structural parsing of one compilation unit, not
-//! a type checker. Cross-file types wait until a later phase.
+//! and UTF-16 columns. Types in other files are read on demand.
 
 mod cursor;
+mod doc;
 mod parse;
 
-pub use parse::locate;
+pub use doc::analyze;
 
-#[cfg(test)]
-pub(crate) use cursor::position;
+pub(crate) use cursor::{offset, position};
