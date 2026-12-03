@@ -370,6 +370,10 @@ struct JType {
     controller: bool,
     class_paths: Vec<String>,
     class_methods: Vec<HttpMethod>,
+    class_produces: Vec<String>,
+    class_consumes: Vec<String>,
+    class_constraints: Vec<String>,
+    class_ignored: Vec<String>,
     class_error: Option<String>,
     meta_present: bool,
     meta_paths: Vec<String>,
@@ -618,6 +622,8 @@ fn extract_type(
                 present: false,
                 paths: Vec::new(),
                 methods: Vec::new(),
+                ignored_siblings: Vec::new(),
+                constraints: Vec::new(),
             },
             Some(error),
         ),
@@ -637,6 +643,10 @@ fn extract_type(
         }),
         class_paths: mapping.0.paths,
         class_methods: mapping.0.methods,
+        class_produces: media_list(node, source, "produces"),
+        class_consumes: media_list(node, source, "consumes"),
+        class_constraints: mapping.0.constraints,
+        class_ignored: mapping.0.ignored_siblings,
         class_error: mapping.1,
         meta_present: false,
         meta_paths: Vec::new(),
@@ -668,6 +678,10 @@ fn extract_type(
         ty.meta_methods = ty.class_methods.clone();
         ty.class_paths.clear();
         ty.class_methods.clear();
+        ty.class_produces.clear();
+        ty.class_consumes.clear();
+        ty.class_constraints.clear();
+        ty.class_ignored.clear();
     }
     if let Some(body) = body_of(node) {
         if kind == Kind::Enum {
@@ -714,6 +728,8 @@ fn extract_method(
                 present: false,
                 paths: Vec::new(),
                 methods: Vec::new(),
+                ignored_siblings: Vec::new(),
+                constraints: Vec::new(),
             },
             Some(error),
         ),
@@ -1138,6 +1154,10 @@ fn placeholder(path: &str, name: &str, _error: &str) -> JType {
         controller: false,
         class_paths: Vec::new(),
         class_methods: Vec::new(),
+        class_produces: Vec::new(),
+        class_consumes: Vec::new(),
+        class_constraints: Vec::new(),
+        class_ignored: Vec::new(),
         class_error: None,
         meta_present: false,
         meta_paths: Vec::new(),
@@ -1163,8 +1183,43 @@ fn operation_of(
     } else {
         ty.class_paths.clone()
     };
-    let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods)?;
-    let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods);
+    let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods);
+    let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods)?;
+    if !method.mapping.ignored_siblings.is_empty() {
+        warn(
+            built,
+            format!(
+                "multiple mapping annotations on `{}.{}`; Spring keeps the first and ignores {}",
+                ty.name,
+                method.name,
+                method.mapping.ignored_siblings.join(", ")
+            ),
+        );
+    }
+    if !ty.class_ignored.is_empty() {
+        warn(
+            built,
+            format!(
+                "multiple mapping annotations on `{}`; Spring keeps the first and ignores {}",
+                ty.name,
+                ty.class_ignored.join(", ")
+            ),
+        );
+    }
+    for name in method
+        .mapping
+        .constraints
+        .iter()
+        .chain(ty.class_constraints.iter())
+    {
+        warn(
+            built,
+            format!(
+                "`{name}` on `{}.{}` is not exported; Spring still applies it to the request",
+                ty.name, method.name
+            ),
+        );
+    }
     let paths = urls
         .iter()
         .map(|line| {
@@ -1175,6 +1230,16 @@ fn operation_of(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
+    for path in &paths {
+        if path.contains("${") {
+            warn(
+                built,
+                format!(
+                    "`{path}` still contains a Spring property placeholder; it was not resolved from configuration"
+                ),
+            );
+        }
+    }
     let mut parameters = Vec::new();
     let mut body = None;
     let mut body_content = String::new();
@@ -1200,15 +1265,16 @@ fn operation_of(
             schema: Schema::string(),
         });
     }
+    let consumes = listed(&method.consumes, &ty.class_consumes);
+    let produces = listed(&method.produces, &ty.class_produces);
     if body.is_some() && body_content.is_empty() {
-        body_content = method
-            .consumes
+        body_content = consumes
             .iter()
             .find(|media| media.contains('/'))
             .cloned()
             .unwrap_or_else(|| "application/json".into());
     }
-    let (response, response_content) = response_of(world, built, method);
+    let (response, response_content) = response_of(world, built, method, produces);
     let path_for_category = urls
         .first()
         .and_then(|line| line.split_once(' ').map(|(_, path)| path.to_owned()))
@@ -2730,6 +2796,9 @@ fn ann_strings(annotation: &Node, source: &str, key: &str) -> Vec<String> {
         return Vec::new();
     };
     for (_, child) in children(args) {
+        if !child.is_named() {
+            continue;
+        }
         let value = if child.kind() == "element_value_pair" {
             let pair_key = child
                 .child_by_field_name("key")
@@ -2956,13 +3025,21 @@ fn framework_stand_in(
     None
 }
 
-fn response_of(world: &mut World, built: &mut Built, method: &JMethod) -> (Option<Schema>, String) {
-    let produces = method
-        .produces
+fn listed<'a>(method: &'a [String], class: &'a [String]) -> &'a [String] {
+    if method.is_empty() { class } else { method }
+}
+
+fn response_of(
+    world: &mut World,
+    built: &mut Built,
+    method: &JMethod,
+    produces_list: &[String],
+) -> (Option<Schema>, String) {
+    let produces = produces_list
         .iter()
         .find(|media| media.contains('/'))
         .cloned();
-    if produces.is_none() && method.produces.iter().any(|media| !media.contains('/')) {
+    if produces.is_none() && produces_list.iter().any(|media| !media.contains('/')) {
         warn(
             built,
             "produces is not a string literal; the response stays application/json unless the return type names a file or event stream",
@@ -3218,6 +3295,8 @@ fn inherit_members(world: &mut World) {
             class_updates[index] = Some((
                 world.types[owner].class_paths.clone(),
                 world.types[owner].class_methods.clone(),
+                world.types[owner].class_produces.clone(),
+                world.types[owner].class_consumes.clone(),
             ));
             notes.push(format!(
                 "`{}` uses the class mapping from `{}`",
@@ -3256,9 +3335,15 @@ fn inherit_members(world: &mut World) {
         }
     }
     for (index, update) in class_updates.into_iter().enumerate() {
-        if let Some((paths, methods)) = update {
+        if let Some((paths, methods, produces, consumes)) = update {
             world.types[index].class_paths = paths;
             world.types[index].class_methods = methods;
+            if world.types[index].class_produces.is_empty() {
+                world.types[index].class_produces = produces;
+            }
+            if world.types[index].class_consumes.is_empty() {
+                world.types[index].class_consumes = consumes;
+            }
         }
         world.types[index]
             .methods
@@ -3666,6 +3751,216 @@ mod tests {
             "{:?}",
             api.warnings
         );
+    }
+
+    #[test]
+    fn class_media_types_apply_until_the_method_names_its_own() {
+        let inherited = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", produces=\"application/xml\", consumes=\"application/xml\")
+class OrdersController {
+    @org.springframework.web.bind.annotation.PostMapping(\"/create\")
+    String create(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (5, 11),
+        );
+        let operation = &inherited.operations[0];
+        assert_eq!(operation.response_content, "application/xml");
+        assert_eq!(operation.body_content, "application/xml");
+
+        let replaced = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", produces=\"application/xml\")
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(path=\"/create\", produces=\"text/plain\")
+    String create() { return \"ok\"; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(replaced.operations[0].response_content, "text/plain");
+    }
+
+    #[test]
+    fn stacked_spring_mappings_keep_the_first_and_request_conditions_are_warned() {
+        let api = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", params=\"kind\")
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/create\")
+    @org.springframework.web.bind.annotation.PostMapping(\"/remove\")
+    String create() { return \"ok\"; }
+}
+",
+            (6, 11),
+        );
+        assert_eq!(
+            api.operations[0].urls,
+            vec!["GET /orders/create".to_owned()]
+        );
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("ignores PostMapping")),
+            "{:?}",
+            api.warnings
+        );
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("`params`")),
+            "{:?}",
+            api.warnings
+        );
+    }
+
+    #[test]
+    fn inherited_class_media_and_unresolved_placeholders_stay_visible() {
+        let implemented = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/api\", produces=\"application/xml\")
+interface ItemApi {
+    @org.springframework.web.bind.annotation.GetMapping(\"/items\")
+    String items();
+}
+@org.springframework.web.bind.annotation.RestController
+class ItemsController implements ItemApi {
+}
+",
+            (7, 6),
+        );
+        assert_eq!(
+            implemented.operations[0].urls,
+            vec!["GET /api/items".to_owned()]
+        );
+        assert_eq!(
+            implemented.operations[0].response_content,
+            "application/xml"
+        );
+
+        let own_media = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/api\", produces=\"application/xml\", consumes=\"application/xml\")
+class Base {}
+@org.springframework.web.bind.annotation.RestController
+@jakarta.ws.rs.Produces(\"text/plain\")
+@jakarta.ws.rs.Consumes(\"text/plain\")
+class Child extends Base {
+    @org.springframework.web.bind.annotation.PostMapping(\"/x\")
+    String x(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (8, 11),
+        );
+        assert_eq!(own_media.operations[0].urls, vec!["POST /api/x".to_owned()]);
+        assert_eq!(own_media.operations[0].response_content, "text/plain");
+        assert_eq!(own_media.operations[0].body_content, "text/plain");
+
+        let placeholder = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class C {
+    @org.springframework.web.bind.annotation.GetMapping(\"/${api.prefix}/users\")
+    String list() { return \"ok\"; }
+}
+",
+            (4, 11),
+        );
+        assert_eq!(
+            placeholder.operations[0].paths,
+            vec!["/${api.prefix}/users".to_owned()]
+        );
+        assert!(
+            placeholder
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("property placeholder")),
+            "{:?}",
+            placeholder.warnings
+        );
+
+        let error = analyze(
+            "/OrdersController.java",
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(\"/*.html\")
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/other/hotel.html\")
+    String page() { return \"ok\"; }
+}
+",
+            Some((5, 11)),
+            &Config::default(),
+            &mut |_| Vec::new(),
+        )
+        .unwrap_err();
+        assert!(error.contains("cannot combine patterns"), "{error}");
+    }
+
+    #[test]
+    fn a_method_header_condition_is_warned_without_changing_the_verb() {
+        let api = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(path=\"/orders\", headers=\"X-Tenant\")
+    String list() { return \"ok\"; }
+}
+",
+            (4, 11),
+        );
+        assert_eq!(api.operations[0].urls, vec!["GET /orders".to_owned()]);
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("`headers`")),
+            "{:?}",
+            api.warnings
+        );
+    }
+
+    #[test]
+    fn a_catch_all_class_path_does_not_keep_the_wildcard_in_the_url() {
+        let api = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(\"/api/**\")
+class OrdersController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/orders/{id}\")
+    String one() { return \"ok\"; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(
+            api.operations[0].urls,
+            vec!["GET /api/orders/{id}".to_owned()]
+        );
+        assert!(api.warnings.is_empty(), "{:?}", api.warnings);
+    }
+
+    fn analyze_source(source: &str, caret: (u32, u32)) -> ApiFile {
+        analyze(
+            "/OrdersController.java",
+            source,
+            Some(caret),
+            &Config::default(),
+            &mut |_| Vec::new(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"))
     }
 
     fn analyze_fixture(file: &str, caret: Option<(u32, u32)>) -> ApiFile {

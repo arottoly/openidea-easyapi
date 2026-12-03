@@ -15,7 +15,20 @@ pub enum MethodSpec {
     FromAttribute,
 }
 
-/// Simple name of a Spring mapping annotation, after the last `.`.
+/// `@RequestMapping` and the verb shortcuts. Jakarta annotations are separate.
+pub fn is_spring_mapping(simple_name: &str) -> bool {
+    matches!(
+        simple_name,
+        "GetMapping"
+            | "PostMapping"
+            | "PutMapping"
+            | "DeleteMapping"
+            | "PatchMapping"
+            | "RequestMapping"
+    )
+}
+
+/// Simple name of a Spring or Jakarta mapping annotation, after the last `.`.
 pub fn mapping_spec(simple_name: &str) -> Option<MethodSpec> {
     Some(match simple_name {
         "GetMapping" => MethodSpec::Fixed(HttpMethod::Get),
@@ -41,38 +54,185 @@ pub fn is_controller_stereotype(simple_name: &str) -> bool {
     simple_name == "Controller" || simple_name == "RestController"
 }
 
-/// Spring `AntPathMatcher`-style concatenation of a class path and a method path.
-pub fn combine_paths(class_path: &str, method_path: &str) -> String {
+/// Combine a class path and a method path the way Spring Framework 6.2
+/// `PathPattern.combine` does.
+///
+/// Both empty becomes `/`, which is the root mapping this plugin exports.
+/// A pattern such as `/api/*` or `/api/**` contributes its prefix, and a file
+/// pattern such as `/*.html` contributes its extension. Two concrete extensions
+/// whose directories do not match are an error, as they are in Spring.
+pub fn combine_paths(class_path: &str, method_path: &str) -> Result<String, String> {
     if class_path.is_empty() && method_path.is_empty() {
-        return "/".to_owned();
+        return Ok("/".to_owned());
     }
     if class_path.is_empty() {
-        return ensure_leading_slash(method_path);
+        return Ok(ensure_leading_slash(method_path));
     }
     if method_path.is_empty() {
-        return ensure_leading_slash(class_path);
+        return Ok(ensure_leading_slash(class_path));
     }
-    let combined = if class_path.ends_with('/') && method_path.starts_with('/') {
-        format!("{}{}", class_path, &method_path[1..])
-    } else if class_path.ends_with('/') || method_path.starts_with('/') {
-        format!("{class_path}{method_path}")
-    } else {
-        format!("{class_path}/{method_path}")
+    Ok(ensure_leading_slash(&combine_patterns(
+        class_path,
+        method_path,
+    )?))
+}
+
+fn combine_patterns(first: &str, second: &str) -> Result<String, String> {
+    if first != second && capture_count(first) == 0 && pattern_matches(first, second) {
+        return Ok(second.to_owned());
+    }
+    if ends_with_separator_wildcard(first) {
+        let prefix = if first.len() > 2 {
+            &first[..first.len() - 2]
+        } else {
+            "/"
+        };
+        return Ok(concat(prefix, second));
+    }
+    if is_catch_all(first) {
+        let prefix = if first.len() >= 3 {
+            &first[..first.len() - 3]
+        } else {
+            ""
+        };
+        if prefix.is_empty() {
+            return Ok(second.to_owned());
+        }
+        return Ok(concat(prefix, second));
+    }
+    let star_dot = first.find("*.");
+    if capture_count(first) != 0 || star_dot.is_none() {
+        return Ok(concat(first, second));
+    }
+    combine_extension(first, second, star_dot.unwrap())
+}
+
+fn combine_extension(first: &str, second: &str, star_dot: usize) -> Result<String, String> {
+    let first_extension = &first[star_dot + 1..];
+    let second_dot = second.find('.');
+    let second_extension = second_dot.map(|index| &second[index..]).unwrap_or("");
+    let first_wild = first_extension == ".*" || first_extension.is_empty();
+    let second_wild = second_extension == ".*" || second_extension.is_empty();
+    if !first_wild && !second_wild {
+        return Err(pattern_error(first, second));
+    }
+    let first_dir = first.rsplit_once('/').map(|(head, _)| head).unwrap_or("");
+    let second_dir = second.rsplit_once('/').map(|(head, _)| head).unwrap_or("");
+    if !pattern_matches(first_dir, second_dir) {
+        return Err(pattern_error(first, second));
+    }
+    let second_file = match second_dot {
+        Some(index) => &second[..index],
+        None => second,
     };
-    ensure_leading_slash(&combined)
+    let extension = if first_wild {
+        second_extension
+    } else {
+        first_extension
+    };
+    Ok(format!("{second_file}{extension}"))
+}
+
+fn pattern_error(first: &str, second: &str) -> String {
+    format!("cannot combine patterns: {first} and {second}")
+}
+
+fn ends_with_separator_wildcard(pattern: &str) -> bool {
+    pattern.ends_with("/*") && !pattern.ends_with("/**")
+}
+
+fn is_catch_all(pattern: &str) -> bool {
+    pattern == "**" || pattern.ends_with("/**")
+}
+
+fn capture_count(pattern: &str) -> usize {
+    pattern.chars().filter(|ch| *ch == '{').count()
+}
+
+fn pattern_matches(pattern: &str, path: &str) -> bool {
+    match_segments(&segments(pattern), &segments(path))
+}
+
+fn segments(value: &str) -> Vec<&str> {
+    value.split('/').filter(|part| !part.is_empty()).collect()
+}
+
+fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.first() == Some(&"**") {
+        if match_segments(&pattern[1..], path) {
+            return true;
+        }
+        return !path.is_empty() && match_segments(pattern, &path[1..]);
+    }
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if path.is_empty() {
+        return false;
+    }
+    segment_matches(pattern[0], path[0]) && match_segments(&pattern[1..], &path[1..])
+}
+
+fn segment_matches(pattern: &str, segment: &str) -> bool {
+    if pattern == "*" || pattern.starts_with('{') {
+        return true;
+    }
+    glob_match(pattern, segment)
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    if let Some(rest) = pattern.strip_prefix('*') {
+        if glob_match(rest, text) {
+            return true;
+        }
+        let mut chars = text.chars();
+        if chars.next().is_none() {
+            return false;
+        }
+        return glob_match(pattern, chars.as_str());
+    }
+    if pattern.is_empty() {
+        return text.is_empty();
+    }
+    let mut pattern_chars = pattern.chars();
+    let mut text_chars = text.chars();
+    match (pattern_chars.next(), text_chars.next()) {
+        (Some(left), Some(right)) if left == right => {
+            glob_match(pattern_chars.as_str(), text_chars.as_str())
+        }
+        _ => false,
+    }
+}
+
+fn concat(path1: &str, path2: &str) -> String {
+    if path1.is_empty() {
+        return path2.to_owned();
+    }
+    if path2.is_empty() {
+        return path1.to_owned();
+    }
+    let path1_ends = path1.ends_with('/');
+    let path2_starts = path2.starts_with('/');
+    if path1_ends && path2_starts {
+        format!("{path1}{}", &path2[1..])
+    } else if path1_ends || path2_starts {
+        format!("{path1}{path2}")
+    } else {
+        format!("{path1}/{path2}")
+    }
 }
 
 /// URL lines for verbs already chosen by [`effective_methods`].
 ///
 /// An empty verb list is `*`: neither the class nor the method named a verb.
-/// Class-level verbs apply only when the method annotation names none.
-/// When both name verbs, [`effective_methods`] keeps the intersection, in method order.
+/// A verb list on only one of the two levels is used as written.
+/// When both name verbs, [`effective_methods`] keeps their union.
 /// `Operation.http_methods` stores that same list.
 pub fn format_url_lines(
     class_paths: &[String],
     method_paths: &[String],
     verbs: &[HttpMethod],
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let classes = if class_paths.is_empty() {
         &[String::new()][..]
     } else {
@@ -86,7 +246,7 @@ pub fn format_url_lines(
     let mut urls = Vec::new();
     for class_path in classes {
         for method_path in methods_paths {
-            let path = combine_paths(class_path, method_path);
+            let path = combine_paths(class_path, method_path)?;
             if verbs.is_empty() {
                 push_unique(&mut urls, format!("* {path}"));
             } else {
@@ -96,40 +256,41 @@ pub fn format_url_lines(
             }
         }
     }
-    urls
+    Ok(urls)
 }
 
+/// Spring `RequestMethodsRequestCondition.combine` for a class mapping and a method mapping.
+///
+/// An empty side keeps the other side, in the order that side was written.
+/// When both name verbs, the result is the class verbs followed by any method
+/// verb not already present. The same list is stored on the operation.
 pub fn effective_methods(
     class_methods: &[HttpMethod],
     method_methods: &[HttpMethod],
-) -> Result<Vec<HttpMethod>, String> {
+) -> Vec<HttpMethod> {
     if method_methods.is_empty() {
-        return Ok(class_methods.to_vec());
+        return dedup(class_methods);
     }
     if class_methods.is_empty() {
-        return Ok(method_methods.to_vec());
+        return dedup(method_methods);
     }
-    let kept: Vec<_> = method_methods
-        .iter()
-        .copied()
-        .filter(|verb| class_methods.contains(verb))
-        .collect();
-    if kept.is_empty() {
-        let class = class_methods
-            .iter()
-            .map(|m| m.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let method = method_methods
-            .iter()
-            .map(|m| m.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "the method allows {method}, but the class mapping only allows {class}"
-        ));
+    let mut verbs = dedup(class_methods);
+    for verb in method_methods {
+        if !verbs.contains(verb) {
+            verbs.push(*verb);
+        }
     }
-    Ok(kept)
+    verbs
+}
+
+fn dedup(methods: &[HttpMethod]) -> Vec<HttpMethod> {
+    let mut verbs = Vec::new();
+    for verb in methods {
+        if !verbs.contains(verb) {
+            verbs.push(*verb);
+        }
+    }
+    verbs
 }
 
 fn ensure_leading_slash(path: &str) -> String {
@@ -150,40 +311,97 @@ fn push_unique(urls: &mut Vec<String>, url: String) {
 mod tests {
     use super::*;
 
+    fn path(class_path: &str, method_path: &str) -> String {
+        combine_paths(class_path, method_path).unwrap()
+    }
+
     #[test]
     fn combines_class_and_method_paths_like_spring() {
-        assert_eq!(combine_paths("/api", "/users"), "/api/users");
-        assert_eq!(combine_paths("/api/", "/users"), "/api/users");
-        assert_eq!(combine_paths("/api", "users"), "/api/users");
-        assert_eq!(combine_paths("/api", "/"), "/api/");
-        assert_eq!(combine_paths("/api/", "/"), "/api/");
-        assert_eq!(combine_paths("/api", ""), "/api");
-        assert_eq!(combine_paths("", "/users"), "/users");
-        assert_eq!(combine_paths("/", "/users"), "/users");
-        assert_eq!(combine_paths("", ""), "/");
-        assert_eq!(combine_paths("api", "users"), "/api/users");
+        assert_eq!(path("/api", "/users"), "/api/users");
+        assert_eq!(path("/api/", "/users"), "/api/users");
+        assert_eq!(path("/api", "users"), "/api/users");
+        assert_eq!(path("/api", "/"), "/api/");
+        assert_eq!(path("/api/", "/"), "/api/");
+        assert_eq!(path("/api", ""), "/api");
+        assert_eq!(path("", "/users"), "/users");
+        assert_eq!(path("/", "/users"), "/users");
+        assert_eq!(path("", ""), "/");
+        assert_eq!(path("api", "users"), "/api/users");
+        assert_eq!(path("/hotels", "/booking"), "/hotels/booking");
+        assert_eq!(path("/hotels", "booking"), "/hotels/booking");
+        assert_eq!(path("/hotels/", "booking"), "/hotels/booking");
+        assert_eq!(path("/hotel/", "/booking"), "/hotel/booking");
+        assert_eq!(path("/user", "/user"), "/user/user");
+        assert_eq!(path("/hotels", "*"), "/hotels/*");
+        assert_eq!(path("/hotels", "{hotel}"), "/hotels/{hotel}");
+        assert_eq!(path("/hotels/*", "booking"), "/hotels/booking");
+        assert_eq!(path("/hotels/*", "/booking"), "/hotels/booking");
+        assert_eq!(
+            path("/hotels/**", "/booking/rooms"),
+            "/hotels/booking/rooms"
+        );
+        assert_eq!(path("/*.html", "/hotel.html"), "/hotel.html");
+        assert_eq!(path("/*.html", "/hotel"), "/hotel.html");
+        assert_eq!(path("/*", "/foo/bar"), "/foo/bar");
+        assert_eq!(path("/*", "foo/bar"), "/foo/bar");
+        assert_eq!(path("/{foo}", "/bar"), "/{foo}/bar");
+        assert_eq!(
+            path("/hotels/*/booking", "{booking}"),
+            "/hotels/*/booking/{booking}"
+        );
+        assert_eq!(path("/hotels/*", "{hotel}"), "/hotels/{hotel}");
+        assert_eq!(path("/*.html", "/hotel.*"), "/hotel.html");
+        assert_eq!(path("/**", "/*.html"), "/*.html");
+        assert_eq!(path("/*", "/*.html"), "/*.html");
+        assert_eq!(path("/*.*", "/*.html"), "/*.html");
+        assert_eq!(path("/1.0", "/foo/test"), "/1.0/foo/test");
+        assert_eq!(
+            combine_paths("/*.html", "/other/hotel.html").unwrap_err(),
+            "cannot combine patterns: /*.html and /other/hotel.html"
+        );
     }
 
     #[test]
     fn class_verb_fills_in_a_request_mapping_without_one() {
-        let verbs = effective_methods(&[HttpMethod::Get], &[]).unwrap();
-        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs);
+        let verbs = effective_methods(&[HttpMethod::Get], &[]);
+        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs).unwrap();
         assert_eq!(verbs, vec![HttpMethod::Get]);
         assert_eq!(urls, vec!["GET /api/users".to_owned()]);
     }
 
     #[test]
-    fn both_verbs_keep_the_intersection_in_method_order() {
+    fn both_levels_keep_a_deduplicated_union_in_class_then_method_order() {
         let verbs = effective_methods(
             &[HttpMethod::Get, HttpMethod::Post],
             &[HttpMethod::Post, HttpMethod::Put, HttpMethod::Get],
-        )
-        .unwrap();
-        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs);
-        assert_eq!(verbs, vec![HttpMethod::Post, HttpMethod::Get]);
+        );
+        let urls = format_url_lines(&["/api".into()], &["/users".into()], &verbs).unwrap();
+        assert_eq!(
+            verbs,
+            vec![HttpMethod::Get, HttpMethod::Post, HttpMethod::Put]
+        );
         assert_eq!(
             urls,
-            vec!["POST /api/users".to_owned(), "GET /api/users".to_owned()]
+            vec![
+                "GET /api/users".to_owned(),
+                "POST /api/users".to_owned(),
+                "PUT /api/users".to_owned()
+            ]
         );
+    }
+
+    #[test]
+    fn a_method_verb_outside_the_class_list_is_kept() {
+        let verbs = effective_methods(&[HttpMethod::Get], &[HttpMethod::Post]);
+        assert_eq!(verbs, vec![HttpMethod::Get, HttpMethod::Post]);
+    }
+
+    #[test]
+    fn repeated_verbs_are_listed_once() {
+        let verbs = effective_methods(
+            &[HttpMethod::Get, HttpMethod::Get],
+            &[HttpMethod::Post, HttpMethod::Get],
+        );
+        assert_eq!(verbs, vec![HttpMethod::Get, HttpMethod::Post]);
     }
 }

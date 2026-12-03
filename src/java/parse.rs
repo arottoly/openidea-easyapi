@@ -33,6 +33,10 @@ pub(crate) struct Mapping {
     pub present: bool,
     pub paths: Vec<String>,
     pub methods: Vec<HttpMethod>,
+    /// Later Spring mapping annotations. Spring Framework uses only the first.
+    pub ignored_siblings: Vec<String>,
+    /// `params` or `headers`. These narrow the request and are not exported.
+    pub constraints: Vec<String>,
 }
 
 pub(crate) fn read_mapping(
@@ -47,12 +51,27 @@ pub(crate) fn read_mapping(
         present: false,
         paths: Vec::new(),
         methods: Vec::new(),
+        ignored_siblings: Vec::new(),
+        constraints: Vec::new(),
     };
     let mut bare_verb = false;
+    let mut spring_taken = false;
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
         if let Some(spec) = spring::mapping_spec(&simple) {
+            if spring::is_spring_mapping(&simple) && spring_taken {
+                mapping.ignored_siblings.push(simple);
+                continue;
+            }
             mapping.present = true;
+            if spring::is_spring_mapping(&simple) {
+                spring_taken = true;
+            }
+            for name in constraint_attributes(annotation, source) {
+                if !mapping.constraints.contains(&name) {
+                    mapping.constraints.push(name);
+                }
+            }
             let (paths, methods) = annotation_arguments(annotation, source, scope, enclosing)?;
             let contributed = !paths.is_empty();
             if contributed {
@@ -174,6 +193,26 @@ pub(crate) fn annotation_arguments(
         }
     }
     Ok((paths, methods))
+}
+
+fn constraint_attributes(annotation: Node, source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let Some(args) = annotation.child_by_field_name("arguments") else {
+        return found;
+    };
+    for (_, child) in children(args) {
+        if child.kind() != "element_value_pair" {
+            continue;
+        }
+        let Some(key) = child.child_by_field_name("key") else {
+            continue;
+        };
+        let name = node_text(key, source);
+        if matches!(name, "params" | "headers") && !found.iter().any(|seen| seen == name) {
+            found.push(name.to_owned());
+        }
+    }
+    found
 }
 
 fn path_list(

@@ -1,6 +1,6 @@
 [package]
 name = "easy-api"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 publish = false
 description = "OpenIDEA plugin that exports a Spring MVC method at the caret"

@@ -1329,6 +1329,122 @@ class Health {
         assert_eq!(message, "Uploaded to Apifox (200).");
     }
 
+    #[test]
+    fn class_and_method_verbs_are_exported_and_uploaded_as_a_union() {
+        assert_union(union_source(true), &["get", "post"], &["put"]);
+        assert_union(union_source(false), &["get", "post"], &["put"]);
+    }
+
+    fn assert_union(source: &str, present: &[&str], absent: &[&str]) {
+        let host = MockHost::install().with_capabilities(&[
+            "editor.read",
+            "clipboard",
+            "project.read",
+            "project.write",
+            "secrets",
+            "net:api.apifox.com",
+        ]);
+        host.declare_secret("apifox-token");
+        host.set_secret("apifox-token", "test-token");
+        host.add_file(
+            "/project/.easy-api.yaml",
+            "apifox:\n  projectId: \"42\"\n  overwrite: OVERWRITE_EXISTING\n",
+        );
+        host.open_editor(
+            "/project/src/OrdersController.java",
+            "java",
+            source,
+            &[(5, 18, 5, 18)],
+        );
+        host.answer_next_prompt(Some(&["ok"]));
+        let json = run("export-openapi-json", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        assert_verbs(&json, present, absent);
+
+        let curl = run("copy-curl", &host.invocation(), None).unwrap().unwrap();
+        for verb in present {
+            assert!(
+                curl.contains(&format!("-X {}", verb.to_uppercase())),
+                "{curl}"
+            );
+        }
+        for verb in absent {
+            assert!(
+                !curl.contains(&format!("-X {}", verb.to_uppercase())),
+                "{curl}"
+            );
+        }
+
+        let present = present
+            .iter()
+            .map(|verb| (*verb).to_owned())
+            .collect::<Vec<_>>();
+        let absent = absent
+            .iter()
+            .map(|verb| (*verb).to_owned())
+            .collect::<Vec<_>>();
+        host.answer_next_prompt(Some(&["ok"]));
+        host.on_fetch(move |request| {
+            let raw = String::from_utf8(request.body.clone().unwrap()).unwrap();
+            let envelope: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let document = envelope["input"].as_str().unwrap().to_owned();
+            assert_verbs(
+                &document,
+                &present.iter().map(String::as_str).collect::<Vec<_>>(),
+                &absent.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            })
+        });
+        let message = run("upload-apifox", &host.invocation(), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(message, "Uploaded to Apifox (200).");
+    }
+
+    fn assert_verbs(document: &str, present: &[&str], absent: &[&str]) {
+        let parsed: serde_json::Value = serde_json::from_str(document).unwrap();
+        let path = &parsed["paths"]["/orders/create"];
+        for verb in present {
+            assert!(path.get(*verb).is_some(), "{path}");
+            assert_eq!(
+                path[*verb]["operationId"],
+                format!("OrdersController_create_{}", verb.to_uppercase())
+            );
+        }
+        for verb in absent {
+            assert!(path.get(*verb).is_none(), "{path}");
+        }
+    }
+
+    fn union_source(subset: bool) -> &'static str {
+        if subset {
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", method={org.springframework.web.bind.annotation.RequestMethod.GET, org.springframework.web.bind.annotation.RequestMethod.POST})
+class OrdersController {
+    @org.springframework.web.bind.annotation.PostMapping(\"/create\")
+    public String create() { return \"ok\"; }
+}
+"
+        } else {
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.RequestMapping(path=\"/orders\", method=org.springframework.web.bind.annotation.RequestMethod.GET)
+class OrdersController {
+    @org.springframework.web.bind.annotation.PostMapping(\"/create\")
+    public String create() { return \"ok\"; }
+}
+"
+        }
+    }
+
     fn class_post_source(explicit_method: bool) -> &'static str {
         if explicit_method {
             "\
