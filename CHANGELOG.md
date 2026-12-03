@@ -11,6 +11,11 @@
 - 未声明的 `token-ref`、未知的 `import-strategy`、以及带 `#` 的 Call URL 会被拒绝。
 - YAML 列表里单独一行的 `-`（trim 后）仍能读到后面的映射项。
 - 没有写 HTTP 方法时会警告：Spring 接受全部方法，导出/调用仍用 GET 作为占位。
+- OpenAPI YAML 的数组项缩进正确，空 `schemas` 写成 `{}` 而不是带引号的字符串。
+- Postman 对 multipart 使用 `formdata`，不再误写成 `urlencoded` + JSON `raw`。
+- JAX-RS 的 `@CookieParam` / `@FormParam` 分别进 Cookie 与表单 body，不再落到 query。
+- 配置里的 base URL 拒绝查询串；flow-style 映射会报错而不是静默忽略。
+- 上传后保存的远程链接只接受 Apifox 或配置过的 YApi 主机。
 
 ## 0.3.2
 

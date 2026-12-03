@@ -784,9 +784,10 @@ pub fn check_http_base(label: &str, value: &str) -> Result<(), String> {
         || rest.contains('@')
         || rest.contains('\\')
         || rest.contains('#')
+        || rest.contains('?')
     {
         return Err(format!(
-            "{label} must be an http(s) host and optional path, without user info or a fragment"
+            "{label} must be an http(s) host and optional path, without user info, a query, or a fragment"
         ));
     }
     Ok(())
@@ -974,6 +975,15 @@ fn parse_block(
                     .collect()
             };
             Yaml::List(items)
+        } else if rest.starts_with('{')
+            || rest.starts_with('&')
+            || rest.starts_with('*')
+            || rest.starts_with('|')
+            || rest.starts_with('>')
+        {
+            return Err(format!(
+                "line {number}: flow-style mappings, anchors, and block scalars are not supported; use a block map"
+            ));
         } else {
             Yaml::Scalar(unquote(rest))
         };

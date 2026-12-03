@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::config::{self, Config, EndpointKey};
-use crate::export::{http_request, openapi_json, postman_collection, typescript};
+use crate::export::{http_request, openapi_json, openapi_yaml, postman_collection, typescript};
 use crate::java::{analyze, classify};
 use crate::model::{self, ApiFile, Field, SampleMode, Samples, Schema, SchemaBody};
 use crate::present::{self, Level};
@@ -692,5 +692,136 @@ class HookController {
             .any(|warning| warning.contains("names no HTTP method")),
         "{:?}",
         api.warnings
+    );
+}
+
+#[test]
+fn openapi_yaml_keeps_sequence_indent_and_empty_schemas() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class UsersController {
+    @GetMapping("/users/{id}")
+    void get(@PathVariable String id) {}
+}
+"#;
+    let api = parse(source);
+    let yaml = openapi_yaml(&api);
+    assert!(
+        yaml.contains("schemas: {}") || yaml.contains("schemas:\n"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("schemas: \"{}\""), "{yaml}");
+    assert!(
+        yaml.contains("- in: path\n      name: id") || yaml.contains("- in: path\n        name: id"),
+        "{yaml}"
+    );
+    let parameters = yaml
+        .lines()
+        .skip_while(|line| !line.contains("parameters:"))
+        .take(6)
+        .collect::<Vec<_>>();
+    let dash = parameters
+        .iter()
+        .find(|line| line.trim_start().starts_with("- in:"))
+        .expect("parameter item");
+    let name = parameters
+        .iter()
+        .find(|line| line.trim_start().starts_with("name:"))
+        .expect("name field");
+    let dash_indent = dash.len() - dash.trim_start().len();
+    let name_indent = name.len() - name.trim_start().len();
+    assert_eq!(
+        name_indent,
+        dash_indent + 2,
+        "name should sit under the sequence item: {parameters:?}"
+    );
+}
+
+#[test]
+fn postman_multipart_uses_formdata_not_urlencoded_raw() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+@RestController
+class FileController {
+    @PostMapping("/file")
+    void upload(@RequestPart MultipartFile file) {}
+}
+"#;
+    let api = parse(source);
+    let collection: serde_json::Value =
+        serde_json::from_str(&postman_collection(&api)).unwrap();
+    let body = &collection["item"][0]["item"][0]["request"]["body"];
+    assert_eq!(body["mode"], "formdata", "{body}");
+    assert!(body.get("formdata").is_some(), "{body}");
+    assert!(body.get("raw").is_none(), "{body}");
+}
+
+#[test]
+fn jaxrs_cookie_and_form_params_are_not_query() {
+    let source = r#"
+import jakarta.ws.rs.*;
+@Path("/cart")
+class CartResource {
+    @POST
+    @Path("/add")
+    void add(@CookieParam("sid") String sid, @FormParam("sku") String sku) {}
+}
+"#;
+    let api = parse(source);
+    let op = &api.operations[0];
+    assert!(
+        op.parameters
+            .iter()
+            .any(|parameter| parameter.name == "sid" && parameter.location == crate::model::ParamIn::Cookie),
+        "{:?}",
+        op.parameters
+    );
+    assert!(
+        op.parameters
+            .iter()
+            .all(|parameter| parameter.name != "sku"),
+        "FormParam must not become a query parameter: {:?}",
+        op.parameters
+    );
+    assert_eq!(op.body_content, "application/x-www-form-urlencoded");
+    assert!(op.body.is_some());
+}
+
+#[test]
+fn base_urls_reject_query_strings_and_flow_maps_error() {
+    let query = config::check_http_base("yapi.server", "https://yapi.example.com/path?token=x")
+        .unwrap_err();
+    assert!(query.contains("query") || query.contains("fragment"), "{query}");
+    let flow = config::parse_yaml("info: {title: Shop, version: \"1\"}\n").unwrap_err();
+    assert!(flow.contains("flow-style") || flow.contains("not supported"), "{flow}");
+}
+
+#[test]
+fn returned_upload_urls_require_an_allowed_host() {
+    assert!(
+        present::find_returned_url(
+            r#"{"link":"https://evil.example/phish"}"#,
+            "",
+            &["https://yapi.example.com"]
+        )
+        .is_none()
+    );
+    assert_eq!(
+        present::find_returned_url(
+            r#"{"url":"https://app.apifox.com/project/1"}"#,
+            "",
+            &[]
+        ),
+        Some("https://app.apifox.com/project/1".into())
+    );
+    assert_eq!(
+        present::find_returned_url(
+            r#"{"url":"https://yapi.example.com/project/22"}"#,
+            "",
+            &["https://yapi.example.com"]
+        ),
+        Some("https://yapi.example.com/project/22".into())
     );
 }

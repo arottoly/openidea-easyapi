@@ -1540,7 +1540,7 @@ fn bind_param(
         });
         return Ok(());
     }
-    if let Some(name) = param_name(param, &["CookieValue"]) {
+    if let Some(name) = param_name(param, &["CookieValue", "CookieParam"]) {
         parameters.push(Parameter {
             name,
             location: ParamIn::Cookie,
@@ -1555,6 +1555,18 @@ fn bind_param(
                 &mut Vec::new(),
             ),
         });
+        return Ok(());
+    }
+    if let Some(name) = param_name(param, &["FormParam"]) {
+        let schema = schema_for(
+            world,
+            built,
+            &ty,
+            &BTreeMap::new(),
+            Side::Write,
+            &mut Vec::new(),
+        );
+        push_form_field(body, body_content, &name, schema);
         return Ok(());
     }
     if param
@@ -3270,6 +3282,17 @@ fn is_collection(ty: &Ty) -> bool {
 
 fn push_part(body: &mut Option<Schema>, content: &mut String, name: &str, schema: Schema) {
     *content = "multipart/form-data".into();
+    push_body_field(body, name, schema);
+}
+
+fn push_form_field(body: &mut Option<Schema>, content: &mut String, name: &str, schema: Schema) {
+    if !content.contains("multipart") {
+        *content = "application/x-www-form-urlencoded".into();
+    }
+    push_body_field(body, name, schema);
+}
+
+fn push_body_field(body: &mut Option<Schema>, name: &str, schema: Schema) {
     let field = Field {
         name: name.to_owned(),
         required: true,

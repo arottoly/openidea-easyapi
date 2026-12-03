@@ -175,6 +175,12 @@ fn to_yaml(value: &Value, indent: usize) -> String {
             let pad = " ".repeat(indent);
             for (key, child) in map {
                 match child {
+                    Value::Object(nested) if nested.is_empty() => {
+                        out.push_str(&format!("{pad}{}: {{}}\n", yaml_key(key)));
+                    }
+                    Value::Array(items) if items.is_empty() => {
+                        out.push_str(&format!("{pad}{}: []\n", yaml_key(key)));
+                    }
                     Value::Object(nested) if !nested.is_empty() => {
                         out.push_str(&format!(
                             "{pad}{}:\n{}",
@@ -185,18 +191,7 @@ fn to_yaml(value: &Value, indent: usize) -> String {
                     Value::Array(items) if !items.is_empty() => {
                         out.push_str(&format!("{pad}{}:\n", yaml_key(key)));
                         for item in items {
-                            if matches!(item, Value::Object(_) | Value::Array(_)) {
-                                let rendered = to_yaml(item, indent + 2);
-                                let mut lines = rendered.lines();
-                                if let Some(first) = lines.next() {
-                                    out.push_str(&format!("{pad}- {}\n", first.trim_start()));
-                                }
-                                for line in lines {
-                                    out.push_str(&format!("{pad}  {line}\n"));
-                                }
-                            } else {
-                                out.push_str(&format!("{pad}- {}\n", yaml_scalar(item)));
-                            }
+                            push_yaml_sequence_item(&mut out, &pad, item, indent);
                         }
                     }
                     _ => out.push_str(&format!("{pad}{}: {}\n", yaml_key(key), yaml_scalar(child))),
@@ -208,22 +203,34 @@ fn to_yaml(value: &Value, indent: usize) -> String {
             let mut out = String::new();
             let pad = " ".repeat(indent);
             for item in items {
-                if matches!(item, Value::Object(_) | Value::Array(_)) {
-                    let rendered = to_yaml(item, indent + 2);
-                    let mut lines = rendered.lines();
-                    if let Some(first) = lines.next() {
-                        out.push_str(&format!("{pad}- {}\n", first.trim_start()));
-                    }
-                    for line in lines {
-                        out.push_str(&format!("{pad}  {line}\n"));
-                    }
-                } else {
-                    out.push_str(&format!("{pad}- {}\n", yaml_scalar(item)));
-                }
+                push_yaml_sequence_item(&mut out, &pad, item, indent);
             }
             out
         }
         other => format!("{}\n", yaml_scalar(other)),
+    }
+}
+
+fn push_yaml_sequence_item(out: &mut String, pad: &str, item: &Value, indent: usize) {
+    if matches!(item, Value::Object(_) | Value::Array(_)) {
+        let child_indent = indent + 2;
+        let child_pad = " ".repeat(child_indent);
+        let rendered = to_yaml(item, child_indent);
+        let mut lines = rendered.lines();
+        if let Some(first) = lines.next() {
+            let first = first
+                .strip_prefix(&child_pad)
+                .unwrap_or_else(|| first.trim_start());
+            out.push_str(&format!("{pad}- {first}\n"));
+        }
+        for line in lines {
+            let rest = line
+                .strip_prefix(&child_pad)
+                .unwrap_or_else(|| line.trim_start());
+            out.push_str(&format!("{pad}  {rest}\n"));
+        }
+    } else {
+        out.push_str(&format!("{pad}- {}\n", yaml_scalar(item)));
     }
 }
 

@@ -100,20 +100,7 @@ fn request_item(
     request.insert("header".into(), Value::Array(headers));
     request.insert("url".into(), Value::Object(url));
     if let Some(body) = &operation.body {
-        let raw = json_example(body, api);
-        let mode = if operation.body_content.contains("form") {
-            "urlencoded"
-        } else {
-            "raw"
-        };
-        request.insert(
-            "body".into(),
-            json!({
-                "mode": mode,
-                "raw": raw,
-                "options": {"raw": {"language": "json"}}
-            }),
-        );
+        request.insert("body".into(), postman_body(operation, body, api));
     }
     let summary = if operation.summary.is_empty() {
         operation.method_name.clone()
@@ -129,6 +116,70 @@ fn request_item(
         "name": name,
         "request": Value::Object(request),
     })
+}
+
+fn postman_body(operation: &Operation, body: &crate::model::Schema, api: &ApiFile) -> Value {
+    let content = operation.body_content.as_str();
+    if content.contains("multipart") {
+        return json!({
+            "mode": "formdata",
+            "formdata": form_fields(body, api, true),
+        });
+    }
+    if content.contains("form") {
+        return json!({
+            "mode": "urlencoded",
+            "urlencoded": form_fields(body, api, false),
+        });
+    }
+    json!({
+        "mode": "raw",
+        "raw": json_example(body, api),
+        "options": {"raw": {"language": "json"}}
+    })
+}
+
+fn form_fields(schema: &crate::model::Schema, api: &ApiFile, multipart: bool) -> Vec<Value> {
+    use crate::model::{Schema, SchemaBody};
+    let Schema::Inline(inline) = schema else {
+        return vec![json!({
+            "key": "body",
+            "value": json_example(schema, api),
+            "type": "text",
+        })];
+    };
+    let SchemaBody::Object { fields } = &inline.body else {
+        return vec![json!({
+            "key": "body",
+            "value": json_example(schema, api),
+            "type": "text",
+        })];
+    };
+    fields
+        .iter()
+        .map(|field| {
+            let file = multipart
+                && matches!(
+                    &field.schema,
+                    Schema::Inline(inner) if inner.constraints.format.as_deref() == Some("binary")
+                );
+            if file {
+                json!({
+                    "key": field.name,
+                    "type": "file",
+                    "src": [],
+                    "description": field.description.clone().unwrap_or_default(),
+                })
+            } else {
+                json!({
+                    "key": field.name,
+                    "value": json_example(&field.schema, api),
+                    "type": "text",
+                    "description": field.description.clone().unwrap_or_default(),
+                })
+            }
+        })
+        .collect()
 }
 
 type BTreeGroup = std::collections::BTreeMap<String, Vec<Value>>;

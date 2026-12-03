@@ -67,7 +67,7 @@ pub fn upload_apifox_with(
         message.push(' ');
         message.push_str(&counters);
     }
-    remember_link(api, &response.text(), &body.to_string());
+    remember_link(api, &response.text(), &body.to_string(), &["https://app.apifox.com"]);
     Ok(message)
 }
 
@@ -116,7 +116,7 @@ pub fn upload_yapi_with(
     } else {
         message.push_str(" YApi did not return per-endpoint counts.");
     }
-    remember_link(api, &response.text(), &document);
+    remember_link(api, &response.text(), &document, &[server.trim()]);
     Ok(message)
 }
 
@@ -158,8 +158,8 @@ pub fn yapi_merge_value(strategy: &str) -> &str {
     }
 }
 
-fn remember_link(api: &ApiFile, body: &str, request_body: &str) {
-    let Some(url) = crate::present::find_returned_url(body, request_body) else {
+fn remember_link(api: &ApiFile, body: &str, request_body: &str, allowed_bases: &[&str]) {
+    let Some(url) = crate::present::find_returned_url(body, request_body, allowed_bases) else {
         return;
     };
     for operation in &api.operations {

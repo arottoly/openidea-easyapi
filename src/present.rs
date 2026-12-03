@@ -352,26 +352,28 @@ pub fn blocks_upload(api: &ApiFile) -> bool {
         .any(|warning| diagnostic_level(warning) == Level::Error)
 }
 
-pub fn find_returned_url(body: &str, request_body: &str) -> Option<String> {
+/// Pick a platform link from an upload response. Only hosts under Apifox or the
+/// configured upload base are accepted, so a phishing URL in JSON is not opened.
+pub fn find_returned_url(body: &str, request_body: &str, allowed_bases: &[&str]) -> Option<String> {
     let value: Value = serde_json::from_str(body).ok()?;
     let mut found = None;
-    walk_url(&value, &mut found);
+    walk_url(&value, &mut found, allowed_bases);
     found.filter(|url| !request_body.contains(url))
 }
 
-fn walk_url(value: &Value, found: &mut Option<String>) {
+fn walk_url(value: &Value, found: &mut Option<String>, allowed_bases: &[&str]) {
     if found.is_some() {
         return;
     }
     match value {
         Value::String(text) if text.starts_with("https://") || text.starts_with("http://") => {
-            if !text.contains("schema.getpostman.com") && !text.contains("json-schema.org") {
+            if url_host_allowed(text, allowed_bases) {
                 *found = Some(text.clone());
             }
         }
         Value::Array(items) => {
             for item in items {
-                walk_url(item, found);
+                walk_url(item, found, allowed_bases);
             }
         }
         Value::Object(map) => {
@@ -379,10 +381,46 @@ fn walk_url(value: &Value, found: &mut Option<String>) {
                 if key == "input" || key == "json" {
                     continue;
                 }
-                walk_url(child, found);
+                walk_url(child, found, allowed_bases);
             }
         }
         _ => {}
+    }
+}
+
+fn url_host_allowed(url: &str, allowed_bases: &[&str]) -> bool {
+    let Some(host) = url_host(url) else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    if host == "apifox.com"
+        || host.ends_with(".apifox.com")
+        || host == "apifox.cn"
+        || host.ends_with(".apifox.cn")
+    {
+        return true;
+    }
+    for base in allowed_bases {
+        if let Some(base_host) = url_host(base)
+            && host == base_host.to_ascii_lowercase()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let hostport = rest.split(['/', '?', '#']).next()?;
+    let hostport = hostport.rsplit('@').next()?;
+    if hostport.starts_with('[') {
+        let end = hostport.find(']')?;
+        Some(&hostport[1..end])
+    } else {
+        hostport.split(':').next()
     }
 }
 
