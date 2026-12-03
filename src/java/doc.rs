@@ -33,10 +33,13 @@ pub fn analyze(
         types: Vec::new(),
         files: BTreeMap::new(),
         seen: BTreeSet::new(),
+        diagnostics: Vec::new(),
         load,
     };
     ingest(&mut world, path, source)?;
     apply_external(&mut world)?;
+    load_parents(&mut world);
+    inherit_members(&mut world);
     let tree = parse_tree(source)?;
     let root = tree.root_node();
     let selection = select(root, source, caret)?;
@@ -50,7 +53,9 @@ pub fn analyze(
             continue;
         }
         for (method_index, method) in ty.methods.iter().enumerate() {
-            if selection.methods.contains(&method.start) {
+            if selection.methods.contains(&method.start)
+                || (method.inherited && !selection.single_method)
+            {
                 jobs.push((type_index, method_index));
             }
         }
@@ -105,6 +110,11 @@ pub fn analyze(
         .or_else(|| focused.and_then(|operation| query_object(&operation.parameters)));
     let focus_response = focused.and_then(|operation| operation.response.clone());
     for warning in stereotype_warnings(&world, path, &operations) {
+        if !built.warnings.contains(&warning) {
+            built.warnings.push(warning);
+        }
+    }
+    for warning in world.diagnostics {
         if !built.warnings.contains(&warning) {
             built.warnings.push(warning);
         }
@@ -199,6 +209,7 @@ fn focus_schema(
             built,
             &ty,
             &BTreeMap::new(),
+            Side::Both,
             &mut Vec::new(),
         ));
     }
@@ -307,6 +318,7 @@ struct World<'a> {
     types: Vec<JType>,
     files: BTreeMap<String, String>,
     seen: BTreeSet<String>,
+    diagnostics: Vec<String>,
     load: &'a mut dyn FnMut(&str) -> Vec<(String, String)>,
 }
 
@@ -331,6 +343,25 @@ struct JType {
     description: String,
     ignored_properties: Vec<String>,
     tag: String,
+    interfaces: Vec<Ty>,
+    class_mapping: bool,
+    /// Set when the file named this type but the tree could not be read.
+    unresolved: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldAccess {
+    Both,
+    Read,
+    Write,
+}
+
+/// Read is the response shape, write is the request shape.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Both,
+    Read,
+    Write,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -356,6 +387,10 @@ struct JMethod {
     deprecated: bool,
     authenticated: bool,
     syntax_error: bool,
+    owner_path: String,
+    produces: Vec<String>,
+    consumes: Vec<String>,
+    inherited: bool,
 }
 
 #[derive(Clone)]
@@ -376,6 +411,7 @@ struct JField {
     description: Option<String>,
     constraints: Constraints,
     skip: bool,
+    access: FieldAccess,
 }
 
 #[derive(Clone, Debug)]
@@ -569,6 +605,9 @@ fn extract_type(
         description: doc_text(node, source),
         ignored_properties: ignored_properties(node, source),
         tag: tag_of(node, source),
+        interfaces: implemented(node, source),
+        class_mapping: mapping.0.present,
+        unresolved: None,
     };
     if kind == Kind::Annotation {
         ty.meta_present =
@@ -591,7 +630,9 @@ fn extract_type(
                     push_fields(child, source, &mut ty.fields)
                 }
                 "method_declaration" => {
-                    if let Some(method) = extract_method(child, source, scope, &enclosing, node) {
+                    if let Some(method) =
+                        extract_method(child, source, scope, &enclosing, node, path)
+                    {
                         ty.methods.push(method);
                     }
                 }
@@ -609,6 +650,7 @@ fn extract_method(
     scope: &super::parse::Scope,
     enclosing: &[String],
     root: Node,
+    path: &str,
 ) -> Option<JMethod> {
     let name = node.child_by_field_name("name")?;
     let name = node_text(name, source).to_owned();
@@ -669,6 +711,10 @@ fn extract_method(
             .any(|annotation| annotation_name(annotation, source) == "Deprecated"),
         authenticated: false,
         syntax_error: node.has_error(),
+        owner_path: path.to_owned(),
+        produces: media_list(node, source, "produces"),
+        consumes: media_list(node, source, "consumes"),
+        inherited: false,
     })
 }
 
@@ -747,6 +793,11 @@ fn push_fields(node: Node, source: &str, fields: &mut Vec<JField>) {
             None
         }
     });
+    let description = description.or_else(|| {
+        let text = doc_text(node, source);
+        if text.is_empty() { None } else { Some(text) }
+    });
+    let access = field_access(node, source);
     let required = annotations(node).iter().any(|annotation| {
         matches!(
             annotation_name(*annotation, source).as_str(),
@@ -779,6 +830,7 @@ fn push_fields(node: Node, source: &str, fields: &mut Vec<JField>) {
             description: description.clone(),
             constraints: constraints.clone(),
             skip,
+            access,
         });
     }
 }
@@ -794,6 +846,10 @@ fn record_components(node: Node, source: &str, fields: &mut Vec<JField>) {
         let Some(param) = extract_param(child, source) else {
             continue;
         };
+        let mut constraints = Constraints::default();
+        for annotation in annotations(child) {
+            apply_constraint(&annotation, source, &mut constraints);
+        }
         fields.push(JField {
             name: param.name,
             ty: param.ty,
@@ -803,8 +859,9 @@ fn record_components(node: Node, source: &str, fields: &mut Vec<JField>) {
             } else {
                 Some(param.description)
             },
-            constraints: Constraints::default(),
+            constraints,
             skip: false,
+            access: field_access(child, source),
         });
     }
 }
@@ -820,6 +877,17 @@ fn apply_constraint(annotation: &Node, source: &str, constraints: &mut Constrain
         "Positive" => {
             constraints.minimum = Some(0.0);
             constraints.exclusive_minimum = true;
+        }
+        "PositiveOrZero" => constraints.minimum = Some(0.0),
+        "Negative" => {
+            constraints.maximum = Some(0.0);
+            constraints.exclusive_maximum = true;
+        }
+        "NegativeOrZero" => constraints.maximum = Some(0.0),
+        "NotBlank" | "NotEmpty" => {
+            if constraints.min_length.unwrap_or(0) < 1 {
+                constraints.min_length = Some(1);
+            }
         }
         "Pattern" => constraints.pattern = ann_string(annotation, source, &["regexp", "value"]),
         "Email" => constraints.format = Some("email".into()),
@@ -986,6 +1054,9 @@ fn placeholder(path: &str, name: &str, _error: &str) -> JType {
         description: String::new(),
         ignored_properties: Vec::new(),
         tag: String::new(),
+        interfaces: Vec::new(),
+        class_mapping: false,
+        unresolved: Some(_error.to_owned()),
     }
 }
 
@@ -1018,6 +1089,7 @@ fn operation_of(
         .collect::<Vec<_>>();
     let mut parameters = Vec::new();
     let mut body = None;
+    let mut body_content = String::new();
     let mut bindings = BTreeMap::new();
     for param in &method.params {
         bind_param(
@@ -1026,6 +1098,7 @@ fn operation_of(
             param,
             &mut parameters,
             &mut body,
+            &mut body_content,
             &mut bindings,
         )?;
     }
@@ -1035,17 +1108,19 @@ fn operation_of(
             name: name.clone(),
             location: ParamIn::Header,
             required: false,
-            description: String::new(),
+            description: value.clone(),
             schema: Schema::string(),
         });
-        let _ = value;
     }
-    let response_ty = unwrap_response(&method.ret);
-    let response = match &response_ty {
-        Ty::Void => None,
-        Ty::Named { name, .. } if name == "void" => None,
-        other => Some(schema_for(world, built, other, &bindings, &mut Vec::new())),
-    };
+    if body.is_some() && body_content.is_empty() {
+        body_content = method
+            .consumes
+            .iter()
+            .find(|media| media.contains('/'))
+            .cloned()
+            .unwrap_or_else(|| "application/json".into());
+    }
+    let (response, response_content) = response_of(world, built, method);
     let mut tags = Vec::new();
     if !ty.tag.is_empty() {
         tags.push(ty.tag.clone());
@@ -1057,7 +1132,11 @@ fn operation_of(
         tags.push(ty.name.clone());
     }
     let point = position(
-        world.files.get(&ty.path).map(String::as_str).unwrap_or(""),
+        world
+            .files
+            .get(&method.owner_path)
+            .map(String::as_str)
+            .unwrap_or(""),
         method.start,
     );
     if method.syntax_error {
@@ -1082,7 +1161,9 @@ fn operation_of(
         tags,
         parameters,
         body,
+        body_content,
         response,
+        response_content,
         deprecated: method.deprecated,
         authenticated: method.authenticated
             || method.unhandled.iter().any(|name| {
@@ -1092,7 +1173,7 @@ fn operation_of(
                     .iter()
                     .any(|auth| auth == name)
             }),
-        file: ty.path.clone(),
+        file: method.owner_path.clone(),
         start_line: point.line,
         start_column: point.character,
     })
@@ -1104,19 +1185,66 @@ fn bind_param(
     param: &JParam,
     parameters: &mut Vec<Parameter>,
     body: &mut Option<Schema>,
+    body_content: &mut String,
     _bindings: &mut BTreeMap<String, Ty>,
 ) -> Result<(), String> {
-    if world.config.ignores_type(param.ty.simple()) {
+    if world.config.ignores_type(param.ty.simple())
+        || param.annotations.iter().any(|name| {
+            matches!(
+                name.as_str(),
+                "AuthenticationPrincipal" | "RequestAttribute" | "SessionAttribute"
+            )
+        })
+    {
+        warn(
+            built,
+            format!(
+                "ignored injection parameter `{}` ({})",
+                param.name,
+                param.ty.simple()
+            ),
+        );
         return Ok(());
     }
     let description = param.description.clone();
+    if is_multipart(&param.ty) {
+        push_part(body, body_content, &param.name, binary_schema());
+        warn(
+            built,
+            format!(
+                "`{}` is a multipart file; the body is multipart/form-data, not JSON",
+                param.name
+            ),
+        );
+        return Ok(());
+    }
+    if param.annotations.iter().any(|name| name == "RequestPart") {
+        let schema = schema_for(
+            world,
+            built,
+            &param.ty,
+            &BTreeMap::new(),
+            Side::Write,
+            &mut Vec::new(),
+        );
+        let name = param_name(param, &["RequestPart"]).unwrap_or_else(|| param.name.clone());
+        push_part(body, body_content, &name, schema);
+        return Ok(());
+    }
     if let Some(name) = param_name(param, &["PathVariable"]) {
         parameters.push(Parameter {
             name,
             location: ParamIn::Path,
             required: param.required_attr.unwrap_or(true),
             description,
-            schema: schema_for(world, built, &param.ty, &BTreeMap::new(), &mut Vec::new()),
+            schema: schema_for(
+                world,
+                built,
+                &param.ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
         });
         return Ok(());
     }
@@ -1126,18 +1254,64 @@ fn bind_param(
             location: ParamIn::Header,
             required: param.required_attr.unwrap_or(true),
             description,
-            schema: schema_for(world, built, &param.ty, &BTreeMap::new(), &mut Vec::new()),
+            schema: schema_for(
+                world,
+                built,
+                &param.ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
         });
         return Ok(());
     }
+    if let Some(name) = param_name(param, &["CookieValue"]) {
+        parameters.push(Parameter {
+            name,
+            location: ParamIn::Cookie,
+            required: param.required_attr.unwrap_or(true),
+            description,
+            schema: schema_for(
+                world,
+                built,
+                &param.ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
+        });
+        return Ok(());
+    }
+    if param
+        .annotations
+        .iter()
+        .any(|name| name == "MatrixVariable")
+    {
+        warn(
+            built,
+            format!(
+                "ignored `{}`: matrix variables are not exported",
+                param.name
+            ),
+        );
+        return Ok(());
+    }
     if param.annotations.iter().any(|name| name == "RequestBody") {
+        if !body_content.is_empty() && body_content != "application/json" {
+            warn(
+                built,
+                "both a multipart part and @RequestBody are present; the JSON body is exported",
+            );
+        }
         *body = Some(schema_for(
             world,
             built,
             &param.ty,
             &BTreeMap::new(),
+            Side::Write,
             &mut Vec::new(),
         ));
+        body_content.clear();
         return Ok(());
     }
     if param.annotations.iter().any(|name| name == "RequestParam") || is_simple(world, &param.ty) {
@@ -1151,15 +1325,27 @@ fn bind_param(
             location: ParamIn::Query,
             required,
             description,
-            schema: schema_for(world, built, &param.ty, &BTreeMap::new(), &mut Vec::new()),
+            schema: schema_for(
+                world,
+                built,
+                &param.ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
         });
         return Ok(());
     }
+    let prefix = if is_collection(&param.ty) {
+        param.name.clone()
+    } else {
+        String::new()
+    };
     expand_query(
         world,
         built,
         &param.ty,
-        "",
+        &prefix,
         0,
         &mut BTreeSet::new(),
         parameters,
@@ -1223,14 +1409,50 @@ fn expand_query(
             .push(format!("stopped expanding `{prefix}` after 4 levels"));
         return;
     }
-    let Ty::Named {
-        name,
-        args: _,
-        array,
-    } = ty
-    else {
+    let Ty::Named { name, args, array } = ty else {
         return;
     };
+    if matches!(name.as_str(), "List" | "Set" | "Collection" | "Iterable") && !*array {
+        let item = args.first().cloned().unwrap_or_else(|| Ty::named("?"));
+        let qualified = if prefix.is_empty() {
+            name.clone()
+        } else {
+            prefix.to_owned()
+        };
+        if is_simple(world, &item) || matches!(item.simple(), "?" | "Object") {
+            parameters.push(Parameter {
+                name: qualified,
+                location: ParamIn::Query,
+                required: false,
+                description: String::new(),
+                schema: schema_for(
+                    world,
+                    built,
+                    ty,
+                    &BTreeMap::new(),
+                    Side::Both,
+                    &mut Vec::new(),
+                ),
+            });
+            return;
+        }
+        warn(
+            built,
+            format!(
+                "expanded `{qualified}[0]` because a collection of objects has no single query value"
+            ),
+        );
+        expand_query(
+            world,
+            built,
+            &item,
+            &format!("{qualified}[0]"),
+            depth + 1,
+            seen,
+            parameters,
+        );
+        return;
+    }
     if *array || is_simple_name(name) {
         parameters.push(Parameter {
             name: if prefix.is_empty() {
@@ -1241,7 +1463,14 @@ fn expand_query(
             location: ParamIn::Query,
             required: false,
             description: String::new(),
-            schema: schema_for(world, built, ty, &BTreeMap::new(), &mut Vec::new()),
+            schema: schema_for(
+                world,
+                built,
+                ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
         });
         return;
     }
@@ -1307,7 +1536,14 @@ fn expand_query(
                 location: ParamIn::Query,
                 required,
                 description: String::new(),
-                schema: schema_for(world, built, &field_ty, &BTreeMap::new(), &mut Vec::new()),
+                schema: schema_for(
+                    world,
+                    built,
+                    &field_ty,
+                    &BTreeMap::new(),
+                    Side::Both,
+                    &mut Vec::new(),
+                ),
             });
         } else {
             expand_query(
@@ -1330,21 +1566,22 @@ fn schema_for(
     built: &mut Built,
     ty: &Ty,
     bindings: &BTreeMap<String, Ty>,
+    side: Side,
     stack: &mut Vec<String>,
 ) -> Schema {
-    let Ty::Named { name, args, array } = ty else {
-        return Schema::inline(SchemaBody::Object { fields: Vec::new() });
+    let ty = substitute(ty, bindings);
+    let Ty::Named { name, args, array } = &ty else {
+        warn(built, "void has no schema");
+        return unresolved("void");
     };
-    if let Some(bound) = bindings.get(name) {
-        let mut bound = bound.clone();
-        if let Ty::Named { array: slot, .. } = &mut bound
-            && *array
-        {
-            *slot = true;
-        }
-        return schema_for(world, built, &bound, bindings, stack);
+    if *array && matches!(name.as_str(), "byte" | "Byte") {
+        warn(
+            built,
+            "byte[] is exported as a base64 string, which is how Jackson serializes it",
+        );
+        return string_schema(Some("byte"));
     }
-    let mut schema = schema_named(world, built, name, args, bindings, stack);
+    let mut schema = schema_named(world, built, name, args, side, stack);
     if *array {
         schema = Schema::inline(SchemaBody::Array(Box::new(schema)));
     }
@@ -1356,30 +1593,40 @@ fn schema_named(
     built: &mut Built,
     name: &str,
     args: &[Ty],
-    bindings: &BTreeMap<String, Ty>,
+    side: Side,
     stack: &mut Vec<String>,
 ) -> Schema {
+    if name == "?" || name.starts_with("? ") {
+        warn(
+            built,
+            format!("`{name}` is not a concrete type and was not given a schema"),
+        );
+        return unresolved(name);
+    }
     if let Some(mapped) = mapped_schema(world.config, name) {
         return mapped;
     }
-    if let Some(schema) = builtin_schema(name, args, world, built, bindings, stack) {
+    if let Some(schema) = builtin_schema(name, args, world, built, side, stack) {
         return schema;
     }
     ensure(world, name);
     let Some(index) = resolve_index(world, name) else {
-        if !is_builtin(name) {
-            let warning = format!("unresolved type `{name}`");
-            if !built.warnings.contains(&warning) {
-                built.warnings.push(warning);
-            }
+        if let Some(schema) = framework_stand_in(name, args, world, built, side, stack) {
+            return schema;
         }
-        return Schema::inline(SchemaBody::Unresolved(name.to_owned()))
-            .with_description(format!("unresolved type `{name}`"));
+        warn(built, format!("unresolved type `{name}`"));
+        return unresolved(name);
     };
+    if world.types[index].unresolved.is_some() {
+        let reason = world.types[index].unresolved.clone().unwrap_or_default();
+        warn(built, format!("unresolved type `{name}`: {reason}"));
+        return unresolved(name);
+    }
     if world.types[index].kind == Kind::Enum {
         return named_enum(world, built, index);
     }
-    let key = schema_key(&world.types[index], args);
+    let directed = has_directed(world, index, &mut BTreeSet::new());
+    let key = schema_key(&world.types[index], args, side, directed);
     if stack.iter().any(|seen| seen == &key) {
         return Schema::Ref(key);
     }
@@ -1391,16 +1638,22 @@ fn schema_named(
         key.clone(),
         Schema::inline(SchemaBody::Object { fields: Vec::new() }),
     );
-    let mut next = bindings.clone();
+    let mut next = BTreeMap::new();
     let params = world.types[index].params.clone();
     for (param, arg) in params.iter().zip(args.iter()) {
         next.insert(param.clone(), arg.clone());
     }
-    let fields = fields_of(world, built, index, &next, stack);
+    let fields = fields_of(world, built, index, &next, side, stack);
     let description = world.types[index].description.clone();
     let mut schema = Schema::inline(SchemaBody::Object { fields });
     if !description.is_empty() {
         schema = schema.with_description(description);
+    }
+    if fields_empty(&schema) && world.types[index].kind != Kind::Record {
+        warn(
+            built,
+            format!("`{name}` has no readable fields; the schema is an empty object"),
+        );
     }
     built.schemas.insert(key.clone(), schema);
     stack.pop();
@@ -1423,25 +1676,35 @@ fn fields_of(
     built: &mut Built,
     index: usize,
     bindings: &BTreeMap<String, Ty>,
+    side: Side,
     stack: &mut Vec<String>,
 ) -> Vec<Field> {
     let mut fields = Vec::new();
     let superclass = world.types[index].superclass.clone();
     let ignored = world.types[index].ignored_properties.clone();
-    if let Some(super_ty) = superclass
-        && let Ty::Named { name, args, .. } = super_ty
-    {
-        ensure(world, &name);
-        if let Some(super_index) = resolve_index(world, &name) {
-            let mut next = bindings.clone();
-            for (param, arg) in world.types[super_index].params.iter().zip(args.iter()) {
-                next.insert(param.clone(), arg.clone());
-            }
-            if !stack
-                .iter()
-                .any(|seen| seen == &world.types[super_index].name)
-            {
-                fields.extend(fields_of(world, built, super_index, &next, stack));
+    if let Some(super_ty) = superclass {
+        let super_ty = substitute(&super_ty, bindings);
+        if let Ty::Named { name, args, .. } = super_ty {
+            ensure(world, &name);
+            if let Some(super_index) = resolve_index(world, &name) {
+                let mut next = BTreeMap::new();
+                for (param, arg) in world.types[super_index].params.iter().zip(args.iter()) {
+                    next.insert(param.clone(), arg.clone());
+                }
+                let super_key = schema_key(
+                    &world.types[super_index],
+                    &args,
+                    side,
+                    has_directed(world, super_index, &mut BTreeSet::new()),
+                );
+                if !stack.iter().any(|seen| seen == &super_key) {
+                    fields.extend(fields_of(world, built, super_index, &next, side, stack));
+                }
+            } else {
+                warn(
+                    built,
+                    format!("unresolved supertype `{name}`; its fields were left out"),
+                );
             }
         }
     }
@@ -1454,13 +1717,28 @@ fn fields_of(
             {
                 continue;
             }
-            let mut schema = schema_for(world, built, &field.ty, bindings, stack);
-            if let Schema::Inline(inline) = &mut schema {
-                inline.constraints = field.constraints.clone();
-                if field.description.is_some() {
-                    inline.description = field.description.clone();
-                }
+            if side == Side::Read && field.access == FieldAccess::Write {
+                warn(
+                    built,
+                    format!(
+                        "`{}` is write-only and was left out of the response",
+                        field.name
+                    ),
+                );
+                continue;
             }
+            if side == Side::Write && field.access == FieldAccess::Read {
+                warn(
+                    built,
+                    format!(
+                        "`{}` is read-only and was left out of the request",
+                        field.name
+                    ),
+                );
+                continue;
+            }
+            let mut schema = schema_for(world, built, &field.ty, bindings, side, stack);
+            attach_constraints(&mut schema, &field.constraints, field.description.clone());
             fields.push(Field {
                 name: field.name,
                 required: field.required
@@ -1476,6 +1754,7 @@ fn fields_of(
         let methods: Vec<(String, Ty)> = world.types[index]
             .methods
             .iter()
+            .filter(|method| method.mapping.paths.is_empty() && !method.mapping.present)
             .filter_map(|method| getter_name(&method.name).map(|name| (name, method.ret.clone())))
             .filter(|(name, _)| name != "class" && !world.config.ignores_field(name))
             .collect();
@@ -1484,7 +1763,7 @@ fn fields_of(
                 name,
                 required: false,
                 description: None,
-                schema: schema_for(world, built, &unwrap_response(&ret), bindings, stack),
+                schema: schema_for(world, built, &unwrap_response(&ret), bindings, side, stack),
             });
         }
     }
@@ -1503,12 +1782,23 @@ fn getter_name(method: &str) -> Option<String> {
     Some(format!("{}{}", first.to_lowercase(), chars.as_str()))
 }
 
-fn schema_key(ty: &JType, args: &[Ty]) -> String {
-    if args.is_empty() {
-        return ty.name.clone();
+fn schema_key(ty: &JType, args: &[Ty], side: Side, directed: bool) -> String {
+    let base = if args.is_empty() {
+        ty.name.clone()
+    } else {
+        format!(
+            "{}_{}",
+            ty.name,
+            args.iter().map(ty_key).collect::<Vec<_>>().join("_")
+        )
+    };
+    if !directed || side == Side::Both {
+        base
+    } else if side == Side::Read {
+        format!("{base}__response")
+    } else {
+        format!("{base}__request")
     }
-    let args = args.iter().map(ty_key).collect::<Vec<_>>().join("_");
-    format!("{}_{args}", ty.name)
 }
 
 fn ty_key(ty: &Ty) -> String {
@@ -1536,7 +1826,7 @@ fn builtin_schema(
     args: &[Ty],
     world: &mut World,
     built: &mut Built,
-    bindings: &BTreeMap<String, Ty>,
+    side: Side,
     stack: &mut Vec<String>,
 ) -> Option<Schema> {
     let scalar = match name {
@@ -1562,19 +1852,39 @@ fn builtin_schema(
     }
     if matches!(name, "List" | "Set" | "Collection" | "Iterable") {
         let item = args.first().cloned().unwrap_or_else(|| Ty::named("Object"));
+        if args.is_empty() {
+            warn(
+                built,
+                format!("raw `{name}` has no type argument; the item is unresolved Object"),
+            );
+        }
         return Some(Schema::inline(SchemaBody::Array(Box::new(schema_for(
-            world, built, &item, bindings, stack,
+            world,
+            built,
+            &item,
+            &BTreeMap::new(),
+            side,
+            stack,
         )))));
     }
     if name == "Map" {
         let value = args.get(1).cloned().unwrap_or_else(|| Ty::named("Object"));
         if args.first().is_some_and(|key| key.simple() != "String") {
-            built
-                .warnings
-                .push("Map key is not String; exported as string keys".into());
+            warn(built, "Map key is not String; exported as string keys");
+        }
+        if args.len() < 2 {
+            warn(
+                built,
+                "raw Map has no type arguments; the value is unresolved Object",
+            );
         }
         return Some(Schema::inline(SchemaBody::Map(Box::new(schema_for(
-            world, built, &value, bindings, stack,
+            world,
+            built,
+            &value,
+            &BTreeMap::new(),
+            side,
+            stack,
         )))));
     }
     if matches!(
@@ -1582,13 +1892,29 @@ fn builtin_schema(
         "Optional" | "ResponseEntity" | "HttpEntity" | "Mono" | "CompletableFuture" | "Future"
     ) {
         let inner = args.first().cloned().unwrap_or(Ty::Void);
-        return Some(schema_for(world, built, &inner, bindings, stack));
+        return Some(schema_for(
+            world,
+            built,
+            &inner,
+            &BTreeMap::new(),
+            side,
+            stack,
+        ));
     }
     if name == "Flux" {
         let item = args.first().cloned().unwrap_or_else(|| Ty::named("Object"));
         return Some(Schema::inline(SchemaBody::Array(Box::new(schema_for(
-            world, built, &item, bindings, stack,
+            world,
+            built,
+            &item,
+            &BTreeMap::new(),
+            side,
+            stack,
         )))));
+    }
+    if name == "Object" {
+        warn(built, "java.lang.Object has no schema");
+        return Some(unresolved("Object"));
     }
     None
 }
@@ -1720,7 +2046,7 @@ fn is_builtin(name: &str) -> bool {
         )
 }
 
-fn resolve_index(world: &World, simple: &str) -> Option<usize> {
+fn find_type(world: &World, simple: &str) -> Option<usize> {
     let mut hits: Vec<usize> = world
         .types
         .iter()
@@ -1731,10 +2057,42 @@ fn resolve_index(world: &World, simple: &str) -> Option<usize> {
     if hits.is_empty() {
         return None;
     }
-    if hits.len() == 1 {
-        return Some(hits[0]);
+    hits.sort_by_key(|index| world.types[*index].package.len());
+    Some(hits[0])
+}
+
+fn resolve_index(world: &mut World, simple: &str) -> Option<usize> {
+    let mut hits: Vec<usize> = world
+        .types
+        .iter()
+        .enumerate()
+        .filter(|(_, ty)| ty.name == simple)
+        .map(|(index, _)| index)
+        .collect();
+    if hits.is_empty() {
+        return None;
     }
     hits.sort_by_key(|index| world.types[*index].package.len());
+    if hits.len() > 1 {
+        let listed = hits
+            .iter()
+            .map(|index| {
+                format!(
+                    "`{}` in `{}`",
+                    world.types[*index].package, world.types[*index].path
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let chosen = &world.types[hits[0]];
+        let message = format!(
+            "type `{simple}` is ambiguous ({listed}); using `{}`",
+            chosen.path
+        );
+        if !world.diagnostics.iter().any(|seen| seen == &message) {
+            world.diagnostics.push(message);
+        }
+    }
     Some(hits[0])
 }
 
@@ -1771,13 +2129,27 @@ fn read_ty(node: Node, source: &str) -> Ty {
                 array: false,
             }
         }
-        "wildcard" => children(node)
-            .into_iter()
-            .map(|(_, child)| child)
-            .find(|child| !matches!(child.kind(), "annotation" | "marker_annotation" | "?"))
-            .filter(|child| child.is_named() && child.kind() != "super")
-            .map(|child| read_ty(child, source))
-            .unwrap_or_else(|| Ty::named("Object")),
+        "wildcard" => {
+            let lower = children(node)
+                .iter()
+                .any(|(_, child)| child.kind() == "super");
+            let bound = children(node)
+                .into_iter()
+                .map(|(_, child)| child)
+                .find(|child| {
+                    child.is_named()
+                        && !matches!(child.kind(), "annotation" | "marker_annotation" | "super")
+                        && node_text(*child, source) != "?"
+                });
+            match bound {
+                Some(bound) if lower => {
+                    let inner = read_ty(bound, source);
+                    Ty::named(&format!("? super {}", inner.simple()))
+                }
+                Some(bound) => read_ty(bound, source),
+                None => Ty::named("?"),
+            }
+        }
         "scoped_type_identifier"
         | "type_identifier"
         | "integral_type"
@@ -2058,6 +2430,508 @@ fn unquote(text: &str) -> String {
     }
 }
 
+fn warn(built: &mut Built, message: impl Into<String>) {
+    let message = message.into();
+    if !built.warnings.contains(&message) {
+        built.warnings.push(message);
+    }
+}
+
+fn unresolved(name: &str) -> Schema {
+    Schema::inline(SchemaBody::Unresolved(name.to_owned()))
+        .with_description(format!("unresolved type `{name}`"))
+}
+
+fn substitute(ty: &Ty, bindings: &BTreeMap<String, Ty>) -> Ty {
+    fn walk(ty: &Ty, bindings: &BTreeMap<String, Ty>, seen: &mut Vec<String>) -> Ty {
+        match ty {
+            Ty::Void => Ty::Void,
+            Ty::Named { name, args, array } => {
+                let args: Vec<Ty> = args.iter().map(|arg| walk(arg, bindings, seen)).collect();
+                if args.is_empty()
+                    && let Some(bound) = bindings.get(name)
+                    && !seen.iter().any(|item| item == name)
+                {
+                    seen.push(name.clone());
+                    let mut bound = walk(bound, bindings, seen);
+                    seen.pop();
+                    if *array && let Ty::Named { array: slot, .. } = &mut bound {
+                        *slot = true;
+                    }
+                    return bound;
+                }
+                Ty::Named {
+                    name: name.clone(),
+                    args,
+                    array: *array,
+                }
+            }
+        }
+    }
+    walk(ty, bindings, &mut Vec::new())
+}
+
+fn attach_constraints(schema: &mut Schema, constraints: &Constraints, description: Option<String>) {
+    let Schema::Inline(inline) = schema else {
+        return;
+    };
+    if description.is_some() {
+        inline.description = description;
+    }
+    if matches!(inline.body, SchemaBody::Array(_)) {
+        inline.constraints.min_items = constraints.min_length.or(constraints.min_items);
+        inline.constraints.max_items = constraints.max_length.or(constraints.max_items);
+        inline.constraints.minimum = constraints.minimum;
+        inline.constraints.maximum = constraints.maximum;
+        inline.constraints.exclusive_minimum = constraints.exclusive_minimum;
+        inline.constraints.exclusive_maximum = constraints.exclusive_maximum;
+        inline.constraints.pattern = constraints.pattern.clone();
+        inline.constraints.format = constraints.format.clone();
+        return;
+    }
+    inline.constraints = constraints.clone();
+}
+
+fn fields_empty(schema: &Schema) -> bool {
+    match schema {
+        Schema::Inline(inline) => match &inline.body {
+            SchemaBody::Object { fields } => fields.is_empty(),
+            _ => false,
+        },
+        Schema::Ref(_) => false,
+    }
+}
+
+fn has_directed(world: &World, index: usize, seen: &mut BTreeSet<String>) -> bool {
+    let name = world.types[index].name.clone();
+    if !seen.insert(name) {
+        return false;
+    }
+    if world.types[index]
+        .fields
+        .iter()
+        .any(|field| field.access != FieldAccess::Both)
+    {
+        return true;
+    }
+    let Some(super_ty) = world.types[index].superclass.clone() else {
+        return false;
+    };
+    find_type(world, super_ty.simple())
+        .is_some_and(|super_index| has_directed(world, super_index, seen))
+}
+
+fn framework_stand_in(
+    name: &str,
+    args: &[Ty],
+    world: &mut World,
+    built: &mut Built,
+    side: Side,
+    stack: &mut Vec<String>,
+) -> Option<Schema> {
+    if matches!(name, "Page" | "Slice") {
+        warn(
+            built,
+            format!(
+                "Spring Data `{name}` is not in the project; exported as content and totalElements"
+            ),
+        );
+        let item = args.first().cloned().unwrap_or_else(|| Ty::named("?"));
+        let content = Schema::inline(SchemaBody::Array(Box::new(schema_for(
+            world,
+            built,
+            &item,
+            &BTreeMap::new(),
+            side,
+            stack,
+        ))));
+        return Some(Schema::inline(SchemaBody::Object {
+            fields: vec![
+                Field {
+                    name: "content".into(),
+                    required: false,
+                    description: Some(
+                        "stand-in; the Spring Data source was not in the project".into(),
+                    ),
+                    schema: content,
+                },
+                Field {
+                    name: "totalElements".into(),
+                    required: false,
+                    description: None,
+                    schema: Schema::inline(SchemaBody::Integer),
+                },
+            ],
+        }));
+    }
+    if matches!(name, "JsonNode" | "ObjectNode" | "ArrayNode") {
+        warn(
+            built,
+            format!("Jackson `{name}` has no static schema and was left unresolved"),
+        );
+        return Some(unresolved(name));
+    }
+    None
+}
+
+fn response_of(world: &mut World, built: &mut Built, method: &JMethod) -> (Option<Schema>, String) {
+    let produces = method
+        .produces
+        .iter()
+        .find(|media| media.contains('/'))
+        .cloned();
+    if produces.is_none() && method.produces.iter().any(|media| !media.contains('/')) {
+        warn(
+            built,
+            "produces is not a string literal; the response stays application/json unless the return type names a file or event stream",
+        );
+    }
+    if is_sse(&method.ret) {
+        warn(
+            built,
+            "SSE is not a JSON body; the response media type is text/event-stream",
+        );
+        let schema = sse_payload(&method.ret).map(|ty| {
+            schema_for(
+                world,
+                built,
+                &ty,
+                &BTreeMap::new(),
+                Side::Read,
+                &mut Vec::new(),
+            )
+        });
+        return (schema, "text/event-stream".into());
+    }
+    let response_ty = unwrap_response(&method.ret);
+    match &response_ty {
+        Ty::Void => (None, String::new()),
+        Ty::Named { name, .. } if name == "void" || name == "Void" => (None, String::new()),
+        Ty::Named { name, .. } if is_binary_name(name) => {
+            warn(
+                built,
+                format!("`{name}` is exported as a binary download, not a JSON object"),
+            );
+            (
+                Some(binary_schema()),
+                produces.unwrap_or_else(|| "application/octet-stream".into()),
+            )
+        }
+        other => (
+            Some(schema_for(
+                world,
+                built,
+                other,
+                &BTreeMap::new(),
+                Side::Read,
+                &mut Vec::new(),
+            )),
+            produces.unwrap_or_else(|| "application/json".into()),
+        ),
+    }
+}
+
+fn is_sse(ty: &Ty) -> bool {
+    match ty {
+        Ty::Named { name, args, .. } if name == "SseEmitter" || name == "ResponseBodyEmitter" => {
+            true
+        }
+        Ty::Named { name, args, .. }
+            if name == "Flux"
+                && args
+                    .first()
+                    .is_some_and(|item| item.simple() == "ServerSentEvent") =>
+        {
+            true
+        }
+        Ty::Named { name, args, .. }
+            if matches!(name.as_str(), "ResponseEntity" | "HttpEntity") =>
+        {
+            args.first().is_some_and(is_sse)
+        }
+        _ => false,
+    }
+}
+
+fn sse_payload(ty: &Ty) -> Option<Ty> {
+    match ty {
+        Ty::Named { name, args, .. } if name == "Flux" => args.first().and_then(|item| {
+            if item.simple() == "ServerSentEvent" {
+                match item {
+                    Ty::Named { args, .. } => args.first().cloned(),
+                    Ty::Void => None,
+                }
+            } else {
+                None
+            }
+        }),
+        Ty::Named { name, args, .. }
+            if matches!(name.as_str(), "ResponseEntity" | "HttpEntity") =>
+        {
+            args.first().and_then(sse_payload)
+        }
+        _ => None,
+    }
+}
+
+fn is_binary_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Resource"
+            | "InputStreamResource"
+            | "ByteArrayResource"
+            | "ClassPathResource"
+            | "FileSystemResource"
+            | "InputStream"
+    )
+}
+
+fn binary_schema() -> Schema {
+    string_schema(Some("binary"))
+}
+
+fn is_multipart(ty: &Ty) -> bool {
+    match ty {
+        Ty::Named { name, array, .. } if *array => {
+            matches!(name.as_str(), "MultipartFile" | "Part")
+        }
+        Ty::Named { name, .. } => matches!(name.as_str(), "MultipartFile" | "Part"),
+        Ty::Void => false,
+    }
+}
+
+fn is_collection(ty: &Ty) -> bool {
+    matches!(ty.simple(), "List" | "Set" | "Collection" | "Iterable")
+}
+
+fn push_part(body: &mut Option<Schema>, content: &mut String, name: &str, schema: Schema) {
+    *content = "multipart/form-data".into();
+    let field = Field {
+        name: name.to_owned(),
+        required: true,
+        description: None,
+        schema,
+    };
+    if let Some(Schema::Inline(inline)) = body
+        && let SchemaBody::Object { fields } = &mut inline.body
+    {
+        fields.push(field);
+        return;
+    }
+    *body = Some(Schema::inline(SchemaBody::Object {
+        fields: vec![field],
+    }));
+}
+
+fn media_list(node: Node, source: &str, key: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for annotation in annotations(node) {
+        for value in ann_strings(&annotation, source, key) {
+            if !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
+    values
+}
+
+fn field_access(node: Node, source: &str) -> FieldAccess {
+    for annotation in annotations(node) {
+        if annotation_name(annotation, source) != "JsonProperty" {
+            continue;
+        }
+        let Some(access) = ann_string(&annotation, source, &["access"]) else {
+            continue;
+        };
+        if access.contains("WRITE_ONLY") {
+            return FieldAccess::Write;
+        }
+        if access.contains("READ_ONLY") {
+            return FieldAccess::Read;
+        }
+    }
+    FieldAccess::Both
+}
+
+fn implemented(node: Node, source: &str) -> Vec<Ty> {
+    let mut out = Vec::new();
+    if let Some(interfaces) = node.child_by_field_name("interfaces") {
+        push_types(interfaces, source, &mut out);
+    }
+    for (_, child) in children(node) {
+        if child.kind() == "extends_interfaces" {
+            push_types(child, source, &mut out);
+        }
+    }
+    out
+}
+
+fn push_types(node: Node, source: &str, out: &mut Vec<Ty>) {
+    if matches!(
+        node.kind(),
+        "generic_type" | "type_identifier" | "scoped_type_identifier"
+    ) {
+        out.push(read_ty(node, source));
+        return;
+    }
+    for (_, child) in children(node) {
+        push_types(child, source, out);
+    }
+}
+
+fn load_parents(world: &mut World) {
+    for _ in 0..8 {
+        let pending: Vec<String> = world
+            .types
+            .iter()
+            .flat_map(|ty| {
+                ty.superclass
+                    .iter()
+                    .map(|super_ty| super_ty.simple().to_owned())
+                    .chain(ty.interfaces.iter().map(|iface| iface.simple().to_owned()))
+            })
+            .filter(|name| !is_builtin(name) && find_type(world, name).is_none())
+            .collect();
+        let mut unique = Vec::new();
+        for name in pending {
+            if !unique.contains(&name) {
+                unique.push(name);
+            }
+        }
+        if unique.is_empty() {
+            break;
+        }
+        let before = world.types.len();
+        for name in unique {
+            ensure(world, &name);
+        }
+        if world.types.len() == before {
+            break;
+        }
+    }
+}
+
+fn inherit_members(world: &mut World) {
+    let count = world.types.len();
+    let mut class_updates = vec![None; count];
+    let mut method_updates = vec![Vec::new(); count];
+    let mut notes = Vec::new();
+    for index in 0..count {
+        if world.types[index].kind == Kind::Annotation || world.types[index].unresolved.is_some() {
+            continue;
+        }
+        if !world.types[index].class_mapping
+            && world.types[index].class_error.is_none()
+            && let Some(owner) = mapping_owner(world, index, &mut BTreeSet::new())
+        {
+            class_updates[index] = Some((
+                world.types[owner].class_paths.clone(),
+                world.types[owner].class_methods.clone(),
+            ));
+            notes.push(format!(
+                "`{}` uses the class mapping from `{}`",
+                world.types[index].name, world.types[owner].name
+            ));
+        }
+        let mut ancestors = Vec::new();
+        collect_ancestors(world, index, &mut BTreeSet::new(), &mut ancestors);
+        for ancestor in ancestors {
+            for method in &world.types[ancestor].methods {
+                if !method.mapping.present {
+                    continue;
+                }
+                let name = method.name.clone();
+                if world.types[index]
+                    .methods
+                    .iter()
+                    .any(|item| item.name == name)
+                {
+                    continue;
+                }
+                if method_updates[index]
+                    .iter()
+                    .any(|item: &JMethod| item.name == name)
+                {
+                    continue;
+                }
+                notes.push(format!(
+                    "inherited `{}.{}` onto `{}`",
+                    world.types[ancestor].name, name, world.types[index].name
+                ));
+                let mut method = method.clone();
+                method.inherited = true;
+                method_updates[index].push(method);
+            }
+        }
+    }
+    for (index, update) in class_updates.into_iter().enumerate() {
+        if let Some((paths, methods)) = update {
+            world.types[index].class_paths = paths;
+            world.types[index].class_methods = methods;
+        }
+        world.types[index]
+            .methods
+            .append(&mut method_updates[index]);
+    }
+    for note in notes {
+        if !world.diagnostics.iter().any(|seen| seen == &note) {
+            world.diagnostics.push(note);
+        }
+    }
+}
+
+fn mapping_owner(world: &World, index: usize, seen: &mut BTreeSet<String>) -> Option<usize> {
+    let superclass = world.types[index].superclass.clone();
+    if let Some(super_ty) = superclass
+        && let Some(owner) = owner_named(world, super_ty.simple(), seen)
+    {
+        return Some(owner);
+    }
+    let interfaces = world.types[index].interfaces.clone();
+    for iface in interfaces {
+        if let Some(owner) = owner_named(world, iface.simple(), seen) {
+            return Some(owner);
+        }
+    }
+    None
+}
+
+fn owner_named(world: &World, name: &str, seen: &mut BTreeSet<String>) -> Option<usize> {
+    if !seen.insert(name.to_owned()) {
+        return None;
+    }
+    let index = find_type(world, name)?;
+    if world.types[index].class_mapping {
+        return Some(index);
+    }
+    mapping_owner(world, index, seen)
+}
+
+fn collect_ancestors(
+    world: &World,
+    index: usize,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<usize>,
+) {
+    let mut parents = Vec::new();
+    if let Some(super_ty) = &world.types[index].superclass {
+        parents.push(super_ty.simple().to_owned());
+    }
+    for iface in &world.types[index].interfaces {
+        parents.push(iface.simple().to_owned());
+    }
+    for name in parents {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(parent) = find_type(world, &name) else {
+            continue;
+        };
+        out.push(parent);
+        collect_ancestors(world, parent, seen, out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2198,5 +3072,257 @@ mod tests {
                 .any(|warning| warning.contains("refers to itself"))
         );
         assert!(warnings.iter().any(|warning| warning.contains("Missing")));
+    }
+
+    #[test]
+    fn shop_project_covers_inheritance_generics_and_http_shapes() {
+        let api = analyze_fixture("OrderController.java", None);
+        let urls: Vec<_> = api
+            .operations
+            .iter()
+            .flat_map(|operation| operation.urls.iter().cloned())
+            .collect();
+        assert!(urls.contains(&"POST /api/orders".to_owned()), "{urls:?}");
+        assert!(urls.contains(&"GET /api/health".to_owned()), "{urls:?}");
+        assert!(
+            urls.contains(&"PUT /api/orders/{id}".to_owned()),
+            "{urls:?}"
+        );
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("inherited `BaseController.health`")),
+            "{:?}",
+            api.warnings
+        );
+
+        let create = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "create")
+            .unwrap();
+        assert!(
+            matches!(create.response.as_ref(), Some(Schema::Ref(name)) if name == "ApiRes_PageResult_OrderVO")
+        );
+        let page = inline_object(&api, "PageResult_OrderVO");
+        let data = page.iter().find(|field| field.name == "data").unwrap();
+        assert!(
+            matches!(data.schema, Schema::Inline(ref inline) if matches!(inline.body, SchemaBody::Array(_))),
+            "inherited Envelope<List<T>> should be an array, got {:?}",
+            data.schema
+        );
+        assert!(page.iter().any(|field| field.name == "total"));
+
+        let form = inline_object(&api, "OrderForm");
+        let title = form.iter().find(|field| field.name == "title").unwrap();
+        let Schema::Inline(title_schema) = &title.schema else {
+            panic!("title");
+        };
+        assert_eq!(title_schema.constraints.min_length, Some(1));
+        assert_eq!(title_schema.constraints.max_length, Some(40));
+        let email = form.iter().find(|field| field.name == "email").unwrap();
+        let Schema::Inline(email_schema) = &email.schema else {
+            panic!("email");
+        };
+        assert_eq!(email_schema.constraints.format.as_deref(), Some("email"));
+        let tags = form.iter().find(|field| field.name == "tags").unwrap();
+        let Schema::Inline(tags_schema) = &tags.schema else {
+            panic!("tags");
+        };
+        assert_eq!(tags_schema.constraints.min_items, Some(1));
+        assert_eq!(tags_schema.constraints.max_items, Some(5));
+
+        let request = inline_object(&api, "OrderVO__request");
+        let response = inline_object(&api, "OrderVO__response");
+        assert!(request.iter().any(|field| field.name == "password"));
+        assert!(!request.iter().any(|field| field.name == "id"));
+        assert!(response.iter().any(|field| field.name == "id"));
+        assert!(!response.iter().any(|field| field.name == "password"));
+        assert!(response.iter().any(|field| field.name == "createdBy"));
+        let title = response.iter().find(|field| field.name == "title").unwrap();
+        assert_eq!(title.description.as_deref(), Some("Buyer-facing title."));
+
+        let search = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "search")
+            .unwrap();
+        assert!(
+            search
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "q")
+        );
+        assert!(
+            search
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "addresses[0].city")
+        );
+        assert!(
+            !search
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "title" || parameter.name == "user")
+        );
+        assert!(
+            matches!(search.response.as_ref(), Some(Schema::Inline(inline)) if matches!(inline.body, SchemaBody::Object { .. }))
+        );
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("Spring Data `Page`")),
+            "{:?}",
+            api.warnings
+        );
+
+        let upload = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "upload")
+            .unwrap();
+        assert_eq!(upload.body_content, "multipart/form-data");
+        let download = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "download")
+            .unwrap();
+        assert_eq!(download.response_content, "application/octet-stream");
+        let events = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "events")
+            .unwrap();
+        assert_eq!(events.response_content, "text/event-stream");
+        assert!(events.response.is_none());
+        let raw = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "raw")
+            .unwrap();
+        let Schema::Inline(raw_schema) = raw.response.as_ref().unwrap() else {
+            panic!("raw");
+        };
+        assert_eq!(raw_schema.constraints.format.as_deref(), Some("byte"));
+        let current = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == "current")
+            .unwrap();
+        assert!(
+            current
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "sid" && parameter.location == ParamIn::Cookie)
+        );
+
+        let document = crate::export::openapi_json(&api);
+        let parsed: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert!(parsed["info"]["x-easyapi-diagnostics"].is_array());
+        assert!(
+            parsed["paths"]["/api/orders/file"]["post"]["requestBody"]["content"]
+                .get("multipart/form-data")
+                .is_some(),
+            "{document}"
+        );
+        assert!(
+            parsed["paths"]["/api/orders/events"]["get"]["responses"]["200"]["content"]
+                .get("text/event-stream")
+                .is_some(),
+            "{document}"
+        );
+    }
+
+    #[test]
+    fn an_implemented_interface_keeps_its_mapping() {
+        let api = analyze_fixture("HookController.java", Some((13, 6)));
+        assert_eq!(
+            api.operations
+                .iter()
+                .flat_map(|operation| operation.urls.clone())
+                .collect::<Vec<_>>(),
+            vec!["POST /hooks/ping".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_lower_bounded_wildcard_stays_unresolved() {
+        let source =
+            "package shop;\nclass Box<T> { private java.util.List<? super String> values; }\n";
+        let api = analyze(
+            "/Box.java",
+            source,
+            Some((1, 0)),
+            &Config::default(),
+            &mut |_| Vec::new(),
+        )
+        .unwrap();
+        let fields = inline_object(&api, "Box");
+        let Schema::Inline(item) = &fields[0].schema else {
+            panic!("list");
+        };
+        let SchemaBody::Array(inner) = &item.body else {
+            panic!("array {:?}", item.body);
+        };
+        assert!(
+            matches!(inner.as_ref(), Schema::Inline(inline) if matches!(inline.body, SchemaBody::Unresolved(_))),
+            "{inner:?}"
+        );
+        assert!(
+            api.warnings
+                .iter()
+                .any(|warning| warning.contains("? super String")),
+            "{:?}",
+            api.warnings
+        );
+    }
+
+    fn analyze_fixture(file: &str, caret: Option<(u32, u32)>) -> ApiFile {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parse");
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("java") {
+                continue;
+            }
+            files.push((
+                path.file_name().unwrap().to_string_lossy().to_string(),
+                std::fs::read_to_string(&path).unwrap(),
+            ));
+        }
+        let source = files
+            .iter()
+            .find(|(name, _)| name == file)
+            .unwrap_or_else(|| panic!("missing {file}"))
+            .1
+            .clone();
+        analyze(
+            &format!("/{file}"),
+            &source,
+            caret,
+            &Config::default(),
+            &mut |name| {
+                files
+                    .iter()
+                    .filter(|(file, _)| file == &format!("{name}.java"))
+                    .map(|(file, text)| (file.clone(), text.clone()))
+                    .collect()
+            },
+        )
+        .unwrap_or_else(|err| panic!("{file}: {err}"))
+    }
+
+    fn inline_object<'a>(api: &'a ApiFile, name: &str) -> &'a [Field] {
+        let Schema::Inline(inline) = api
+            .schemas
+            .get(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+        else {
+            panic!("{name} is not inline");
+        };
+        let SchemaBody::Object { fields } = &inline.body else {
+            panic!("{name} is not an object");
+        };
+        fields
     }
 }

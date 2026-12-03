@@ -30,6 +30,7 @@ pub fn markdown(api: &ApiFile) -> String {
                     ParamIn::Path => "path",
                     ParamIn::Query => "query",
                     ParamIn::Header => "header",
+                    ParamIn::Cookie => "cookie",
                 };
                 out.push_str(&format!(
                     "| {} | {location} | {} | {} |\n",
@@ -449,7 +450,9 @@ mod tests {
                 },
             ],
             body: Some(email),
+            body_content: "application/json".into(),
             response: None,
+            response_content: String::new(),
             deprecated: false,
             authenticated: false,
             file: "UserController.java".into(),

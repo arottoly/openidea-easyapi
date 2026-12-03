@@ -92,6 +92,10 @@ pub fn default_ignored_types() -> Vec<String> {
         "PushBuilder",
         "Pageable",
         "Sort",
+        "SessionStatus",
+        "ServerWebExchange",
+        "ServerHttpRequest",
+        "ServerHttpResponse",
     ]
     .into_iter()
     .map(str::to_owned)

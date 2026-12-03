@@ -53,6 +53,7 @@ pub enum ParamIn {
     Path,
     Query,
     Header,
+    Cookie,
 }
 
 /// One parsed API, shared by copy, export, preview, and upload.
@@ -85,7 +86,11 @@ pub struct Operation {
     pub tags: Vec<String>,
     pub parameters: Vec<Parameter>,
     pub body: Option<Schema>,
+    /// `application/json` or `multipart/form-data`. Empty means JSON.
+    pub body_content: String,
     pub response: Option<Schema>,
+    /// `application/json`, `application/octet-stream`, or `text/event-stream`.
+    pub response_content: String,
     pub deprecated: bool,
     pub authenticated: bool,
     pub file: String,
@@ -151,6 +156,8 @@ pub struct Constraints {
     pub exclusive_maximum: bool,
     pub pattern: Option<String>,
     pub format: Option<String>,
+    pub min_items: Option<u64>,
+    pub max_items: Option<u64>,
 }
 
 impl Schema {

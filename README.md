@@ -36,7 +36,15 @@ JSON 示例里，字符串用字段名；`date`、`date-time`、`uuid`、`email`
 - DTO、VO、Record、枚举、父类字段、集合、Map，以及 `ApiRes<PageRes<UserVO>>` 这种嵌套泛型。
 - Jackson 的 `@JsonProperty`、`@JsonIgnore`、`@JsonIgnoreProperties`。
 - `jakarta` / `javax` 的校验注解，以及 Swagger / OpenAPI 的说明注解。
-- 类型对不上时，schema 里写明 unresolved，并在警告里列出，不让整次导出失败。路径常量缺失或动词冲突会让该方法失败。
+- 类型对不上、下界通配符 `? super T`、以及读不到源码的依赖，都导出为 unresolved，并写入诊断。不会当成空对象后记为成功。
+- 泛型会替换进父类参数。`PageResult<T> extends Envelope<List<T>>` 在 `T = OrderVO` 时，`data` 是 `OrderVO` 数组。
+- 子类没有自己的类级 `@RequestMapping` 时，使用父类或接口上的类级路径，并带上那里声明的映射方法。子类声明了类级路径时，不再拼接父类路径。
+- Record 组件上的校验注解会进入 schema。字段 Javadoc 在没有 Swagger 说明时作为字段描述。
+- `@JsonProperty(access = READ_ONLY)` 只出现在响应，`WRITE_ONLY` 只出现在请求。两边形状不同时，schema 名带 `__request` 或 `__response`。
+- `MultipartFile` 导出为 `multipart/form-data`。`Resource` 和 `produces = "application/octet-stream"` 导出为二进制下载。`byte[]` 按 Jackson 导出为 base64 字符串。`SseEmitter` 的媒体类型是 `text/event-stream`，没有静态事件 schema。
+- `@Size` 在字符串上是 `minLength`，在集合上是 `minItems`。
+- `@AuthenticationPrincipal`、`@RequestAttribute`、`@SessionAttribute` 以及配置里的注入类型不会被展开成 query。`@CookieValue` 导出为 cookie。
+- 诊断写在结果的 warnings 里，OpenAPI 的 `info.x-easyapi-diagnostics` 也会带上。路径常量缺失或动词冲突仍会让该方法失败。
 
 HTTP Client 索引只看 `*Controller.java`、`*Resource.java`、`*Api.java`，最多 500 个文件，跳过 `target/` 和 `build/`。
 
@@ -73,10 +81,13 @@ yapi:
 
 设置页可以填写服务器地址、文档标题、Apifox 项目 ID 和 YApi 服务器。YAML 里写了非默认值时，以 YAML 为准。
 
-令牌不进这个文件，也不进日志或命令结果：
+配置优先级：`.easy-api.yaml` 里的非默认值优先于设置页。设置页只填补 YAML 没写、或仍是默认值的项。令牌不进这个文件，也不进日志或命令结果：
 
 - Apifox 令牌存在安全存储 `apifox-token`。请求头是 `Authorization: Bearer {{secret:apifox-token}}`，由 OpenIDEA 替换，插件读不到令牌。
 - YApi 的官方导入接口把令牌放在表单正文里，而 OpenIDEA 只替换请求头里的密钥。因此每次上传都会再问一次令牌，问到的值会写入安全存储，但下一次上传不能从安全存储读回来。
+- 上传不会删除远程接口。HTTP 2xx 之外，YApi 的 `errcode != 0` 和 Apifox 的 `success: false` 或 `error` 都算失败，并在结果里带上原因。
+
+还没做的能力写在 [ROADMAP.md](ROADMAP.md)。这里的回归样例是 `tests/fixtures/parse` 里的多文件工程，不是一份外部的大型多模块仓库。
 
 ## 构建和安装
 

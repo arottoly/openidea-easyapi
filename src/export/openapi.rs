@@ -56,11 +56,21 @@ pub fn openapi_value(api: &ApiFile) -> Value {
     components.insert("schemas".into(), Value::Object(schemas));
     json!({
         "openapi": "3.0.3",
-        "info": {"title": api.title, "version": api.version},
+        "info": info_value(api),
         "servers": [{"url": api.server}],
         "paths": Value::Object(paths),
         "components": Value::Object(components),
     })
+}
+
+fn info_value(api: &ApiFile) -> Value {
+    let mut info = Map::new();
+    info.insert("title".into(), json!(api.title));
+    info.insert("version".into(), json!(api.version));
+    if !api.warnings.is_empty() {
+        info.insert("x-easyapi-diagnostics".into(), json!(api.warnings));
+    }
+    Value::Object(info)
 }
 
 fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Value {
@@ -97,6 +107,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
                     ParamIn::Path => "path",
                     ParamIn::Query => "query",
                     ParamIn::Header => "header",
+                    ParamIn::Cookie => "cookie",
                 }),
             );
             item.insert(
@@ -119,17 +130,27 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
             "requestBody".into(),
             json!({
                 "required": true,
-                "content": {"application/json": {"schema": schema_in(body, COMPONENTS), "example": example}}
+                "content": content_object(&operation.body_content, body, &example)
             }),
         );
     }
     let responses = if let Some(response) = &operation.response {
+        let example = example_of(response, &api.schemas);
         json!({
             "200": {
                 "description": "OK",
-                "content": {"application/json": {"schema": schema_in(response, COMPONENTS), "example": example_of(response, &api.schemas)}}
+                "content": content_object(&operation.response_content, response, &example)
             }
         })
+    } else if !operation.response_content.is_empty()
+        && operation.response_content != "application/json"
+    {
+        let mut content = Map::new();
+        content.insert(
+            operation.response_content.clone(),
+            json!({"schema": {"type": "string", "description": "no static schema"}}),
+        );
+        json!({"200": {"description": "OK", "content": Value::Object(content)}})
     } else {
         json!({"204": {"description": "No Content"}})
     };
@@ -276,7 +297,27 @@ fn component_inline(schema: &InlineSchema, prefix: &str) -> Value {
     if let Some(format) = &constraints.format {
         value.insert("format".into(), json!(format));
     }
+    if let Some(min) = constraints.min_items {
+        value.insert("minItems".into(), json!(min));
+    }
+    if let Some(max) = constraints.max_items {
+        value.insert("maxItems".into(), json!(max));
+    }
     Value::Object(value)
+}
+
+fn content_object(media: &str, schema: &Schema, example: &Value) -> Value {
+    let media = if media.is_empty() {
+        "application/json"
+    } else {
+        media
+    };
+    let mut content = Map::new();
+    content.insert(
+        media.to_owned(),
+        json!({"schema": schema_in(schema, COMPONENTS), "example": example}),
+    );
+    Value::Object(content)
 }
 
 fn to_yaml(value: &Value, indent: usize) -> String {

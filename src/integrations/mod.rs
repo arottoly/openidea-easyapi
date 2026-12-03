@@ -44,7 +44,7 @@ pub fn upload_apifox(api: &ApiFile, project_id: &str, overwrite: &str) -> Result
         .header("X-Apifox-Api-Version", APIFOX_VERSION)
         .header("Authorization", "Bearer {{secret:apifox-token}}"),
     )?;
-    finish("Apifox", response.status, &response.text())
+    interpret_upload("Apifox", response.status, &response.text()).map_err(Error::from)
 }
 
 pub fn upload_yapi(api: &ApiFile, server: &str, merge: &str) -> Result<String, Error> {
@@ -68,16 +68,46 @@ pub fn upload_yapi(api: &ApiFile, server: &str, merge: &str) -> Result<String, E
     let response = host::fetch(
         &HttpRequest::post(&url, form).header("Content-Type", "application/x-www-form-urlencoded"),
     )?;
-    finish("YApi", response.status, &response.text())
+    interpret_upload("YApi", response.status, &response.text()).map_err(Error::from)
 }
 
-fn finish(name: &str, status: u16, body: &str) -> Result<String, Error> {
-    if (200..300).contains(&status) {
-        Ok(format!("Uploaded to {name} ({status})."))
-    } else {
+/// HTTP 2xx is not enough. YApi reports failure as `errcode` in a 200 body.
+/// Apifox uses `success: false` or an `error` object. Neither response deletes
+/// remote endpoints; this function only describes the import result.
+pub(crate) fn interpret_upload(name: &str, status: u16, body: &str) -> Result<String, String> {
+    if !(200..300).contains(&status) {
         let detail: String = body.chars().take(240).collect();
-        Err(format!("{name} returned {status}: {detail}").into())
+        return Err(format!("{name} returned {status}: {detail}"));
     }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(code) = value.get("errcode").and_then(serde_json::Value::as_i64)
+            && code != 0
+        {
+            let message = value
+                .get("errmsg")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            return Err(format!("{name} returned errcode {code}: {message}"));
+        }
+        if value.get("success").and_then(serde_json::Value::as_bool) == Some(false) {
+            let message = value
+                .get("message")
+                .or_else(|| value.get("errmsg"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("the import was rejected");
+            return Err(format!("{name} rejected the import: {message}"));
+        }
+        if let Some(error) = value.get("error")
+            && !error.is_null()
+        {
+            let message = error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("the import was rejected");
+            return Err(format!("{name} rejected the import: {message}"));
+        }
+    }
+    Ok(format!("Uploaded to {name} ({status})."))
 }
 
 fn form_encode(pairs: &[(&str, &str)]) -> String {
@@ -100,4 +130,31 @@ fn encode(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interpret_upload;
+
+    #[test]
+    fn a_yapi_business_error_is_not_a_successful_upload() {
+        let error = interpret_upload("YApi", 200, r#"{"errcode":40011,"errmsg":"token error"}"#)
+            .unwrap_err();
+        assert!(error.contains("40011"), "{error}");
+        assert!(error.contains("token error"), "{error}");
+        assert!(interpret_upload("YApi", 200, r#"{"errcode":0,"errmsg":"ok"}"#).is_ok());
+    }
+
+    #[test]
+    fn an_apifox_error_object_is_not_a_successful_upload() {
+        let error = interpret_upload(
+            "Apifox",
+            200,
+            r#"{"success":false,"message":"project not found"}"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("project not found"), "{error}");
+        assert!(interpret_upload("Apifox", 422, "nope").is_err());
+        assert!(interpret_upload("Apifox", 200, "{}").is_ok());
+    }
 }

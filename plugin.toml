@@ -1,11 +1,11 @@
 # EasyApi, built against OpenIDEA 0.1.56 (plugin API 1.19).
 id = "easyapi"
 name = "EasyApi"
-version = "0.2.0"
+version = "0.2.1"
 description = "Parses the Spring MVC method at the caret and copies, previews, exports, or uploads that API."
 authors = ["EasyApi contributors"]
 license = "Apache-2.0"
-change-notes = "0.2.0 — Spring MVC types and generics, OpenAPI JSON/YAML, JSON examples, Markdown, cURL, HTTP Client, Apifox, YApi, and .easy-api.yaml. Examples follow field names and formats; cURL and HTTP requests include query samples and configured headers."
+change-notes = "0.2.1 — Generic inheritance, controller and interface mappings, records, multipart, downloads, SSE, Jackson read/write fields, and diagnostics. Unresolved types stay unresolved. YApi errcode and Apifox error bodies fail the upload."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.19"

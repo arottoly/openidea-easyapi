@@ -871,6 +871,23 @@ class UserController {
         static LAST_NOTE: std::cell::RefCell<Option<(NotificationLevel, String)>> = const { std::cell::RefCell::new(None) };
     }
 
+    #[test]
+    fn yaml_server_wins_and_the_setting_fills_a_gap() {
+        let host = MockHost::install();
+        host.open_editor("/project/A.java", "java", "class A {}", &[(0, 0, 0, 0)]);
+        host.add_file("/project/.easy-api.yaml", "server: http://from-yaml\n");
+        host.set_setting("serverBaseUrl", "\"http://from-setting\"");
+        assert_eq!(load_config(&host.invocation()).server, "http://from-yaml");
+
+        let host = MockHost::install();
+        host.open_editor("/project/A.java", "java", "class A {}", &[(0, 0, 0, 0)]);
+        host.set_setting("serverBaseUrl", "\"http://from-setting\"");
+        assert_eq!(
+            load_config(&host.invocation()).server,
+            "http://from-setting"
+        );
+    }
+
     fn strip_caret(raw: &str, path: &std::path::Path) -> (String, u32, u32) {
         const MARKER: &str = "/*^*/";
         let byte = raw
