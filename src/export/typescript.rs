@@ -88,8 +88,10 @@ fn render_decl(
             }
             SchemaBody::Enum(values) => {
                 let mut out = format!("export enum {ts_name} {{\n");
+                let mut used = BTreeSet::new();
                 for value in values {
-                    out.push_str(&format!("  {value} = \"{value}\",\n"));
+                    let member = unique_enum_member(value, &mut used);
+                    out.push_str(&format!("  {member} = \"{}\",\n", escape_string(value)));
                 }
                 out.push_str("}\n");
                 out
@@ -291,6 +293,32 @@ fn is_ident(name: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn unique_enum_member(value: &str, used: &mut BTreeSet<String>) -> String {
+    let mut base: String = value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if base.is_empty() || base.starts_with(|ch: char| ch.is_ascii_digit()) {
+        base.insert(0, '_');
+    }
+    if is_ident(value) {
+        base = value.to_owned();
+    }
+    let mut candidate = base.clone();
+    let mut n = 2u32;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("{base}_{n}");
+        n += 1;
+    }
+    candidate
 }
 
 fn escape_string(text: &str) -> String {

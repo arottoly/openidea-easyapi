@@ -112,7 +112,11 @@ pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, St
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             {
-                out.push_str(&format!("Content-Type: {content}\n"));
+                if content.contains("multipart") {
+                    out.push_str("Content-Type: multipart/form-data; boundary=EasyApiBoundary\n");
+                } else {
+                    out.push_str(&format!("Content-Type: {content}\n"));
+                }
             }
             out.push('\n');
             if content.contains("multipart") {
@@ -314,11 +318,23 @@ fn curl_one(
         lines.push("  -H 'Authorization: Bearer '".into());
     }
     if let Some(body) = &operation.body {
-        lines.push("  -H 'Content-Type: application/json'".into());
+        let content = if operation.body_content.is_empty() {
+            "application/json"
+        } else {
+            operation.body_content.as_str()
+        };
         lines.push(format!(
-            "  -d '{}'",
-            json_example(body, api).replace('\'', "'\\''")
+            "  -H 'Content-Type: {}'",
+            content.replace('\'', "'\\''")
         ));
+        if content.contains("multipart") {
+            lines.push("  -F 'file=@./file.bin'".into());
+        } else {
+            lines.push(format!(
+                "  -d '{}'",
+                json_example(body, api).replace('\'', "'\\''")
+            ));
+        }
     }
     lines.join(" \\\n")
 }

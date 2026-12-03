@@ -144,8 +144,8 @@ pub fn apifox_behavior(strategy: &str) -> &str {
     match strategy {
         "overwrite" | "OVERWRITE_EXISTING" => "OVERWRITE_EXISTING",
         "create-only" | "KEEP_EXISTING" => "KEEP_EXISTING",
-        "smart-merge" | "AUTO_MERGE" | "" => "AUTO_MERGE",
-        other => other,
+        // Unknown values become smart-merge. Config parse rejects them first.
+        _ => "AUTO_MERGE",
     }
 }
 
@@ -153,8 +153,8 @@ pub fn yapi_merge_value(strategy: &str) -> &str {
     match strategy {
         "overwrite" | "merge" => "merge",
         "create-only" | "normal" => "normal",
-        "smart-merge" | "good" | "" => "good",
-        other => other,
+        // Unknown values become smart-merge. Config parse rejects them first.
+        _ => "good",
     }
 }
 

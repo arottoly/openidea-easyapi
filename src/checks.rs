@@ -534,3 +534,163 @@ fn an_explicit_server_equal_to_the_default_still_wins() {
         "http://localhost:8080"
     );
 }
+
+#[test]
+fn bare_dash_wrapper_lists_parse() {
+    for yaml in [
+        "response:\n  wrappers:\n    -\n      type: com.example.ApiRes\n      data-path: data\n",
+        "response:\n  wrappers:\n    - \n      type: com.example.ApiRes\n      data-path: data\n",
+    ] {
+        let config = config::parse_yaml(yaml).expect(yaml);
+        assert_eq!(config.wrappers.len(), 1, "{yaml}");
+        assert_eq!(config.wrappers[0].type_name, "com.example.ApiRes");
+    }
+}
+
+#[test]
+fn curl_and_http_honor_body_content_and_multipart_boundary() {
+    let xml = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping(consumes="application/xml")
+class OrdersController {
+    @PostMapping("/orders")
+    String create(@RequestBody String body) { return body; }
+}
+"#;
+    let api = analyze(
+        "/A.java",
+        xml,
+        Some((5, 4)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let curl = crate::export::curl(&api.operations[0], &api, &[]);
+    assert!(curl.contains("Content-Type: application/xml"), "{curl}");
+    assert!(!curl.contains("Content-Type: application/json"), "{curl}");
+
+    let multipart = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+@RestController
+class FileController {
+    @PostMapping("/file")
+    void upload(@RequestPart MultipartFile file) {}
+}
+"#;
+    let api = analyze(
+        "/B.java",
+        multipart,
+        Some((5, 4)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let http = http_request(&api.operations[0], &api, &[]);
+    assert!(
+        http.contains("Content-Type: multipart/form-data; boundary=EasyApiBoundary"),
+        "{http}"
+    );
+}
+
+#[test]
+fn config_header_values_stay_out_of_openapi() {
+    let mut config = Config::default();
+    config
+        .headers
+        .push(("X-Tenant".into(), "secret-tenant".into()));
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class A {
+    @GetMapping("/x")
+    void x() {}
+}
+"#;
+    let api = analyze("/A.java", source, Some((4, 4)), &config, &mut empty_load).unwrap();
+    let doc = openapi_json(&api);
+    assert!(!doc.contains("secret-tenant"), "{doc}");
+    assert!(doc.contains("\"X-Tenant\""), "{doc}");
+}
+
+#[test]
+fn typescript_enum_members_are_valid_identifiers() {
+    let mut schemas = BTreeMap::new();
+    schemas.insert(
+        "Status".into(),
+        Schema::Inline(crate::model::InlineSchema {
+            description: None,
+            nullable: false,
+            body: SchemaBody::Enum(vec!["OK".into(), "NOT-OK".into()]),
+            constraints: crate::model::Constraints::default(),
+        }),
+    );
+    let api = ApiFile {
+        title: "API".into(),
+        version: "0".into(),
+        server: "http://localhost".into(),
+        operations: vec![],
+        schemas,
+        warnings: vec![],
+        focus_schema: Some(Schema::Ref("Status".into())),
+        focus_request: None,
+        focus_response: None,
+        type_params: BTreeMap::new(),
+        sample_mode: "example".into(),
+        sample_seed: 1,
+        sample_size: 1,
+        sample_minimal: false,
+        sample_depth: 8,
+        sample_names: BTreeMap::new(),
+    };
+    let config = Config {
+        typescript_enum: "enum".into(),
+        ..Config::default()
+    };
+    let text = typescript(&Schema::Ref("Status".into()), &api, &config);
+    assert!(!text.contains("  NOT-OK ="), "{text}");
+    assert!(text.contains("  NOT_OK = \"NOT-OK\""), "{text}");
+}
+
+#[test]
+fn undeclared_token_ref_and_call_fragments_are_rejected() {
+    let yaml = "profiles:\n  student:\n    platform: yapi\n    server: https://yapi.example.com\n    token-ref: not-declared\n    match:\n      paths:\n        - /x\n";
+    let error = config::parse_yaml(yaml).unwrap_err();
+    assert!(error.contains("declared secret"), "{error}");
+    let fragment = config::check_call_url("https://example.com/x#frag").unwrap_err();
+    assert!(fragment.contains("fragment"), "{fragment}");
+    let bad = config::parse_yaml("import-strategy: delete-everything\n").unwrap_err();
+    assert!(bad.contains("import-strategy"), "{bad}");
+}
+
+#[test]
+fn empty_http_methods_warn_before_get_stand_in() {
+    let source = r#"
+package com.example;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+@RestController
+@RequestMapping("/hooks")
+class HookController {
+    @RequestMapping("/github")
+    void github() {}
+}
+"#;
+    let api = analyze(
+        "/hooks.java",
+        source,
+        Some((8, 4)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    assert!(api.operations[0].http_methods.is_empty());
+    assert!(
+        api.warnings
+            .iter()
+            .any(|warning| warning.contains("names no HTTP method")),
+        "{:?}",
+        api.warnings
+    );
+}

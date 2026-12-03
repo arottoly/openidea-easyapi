@@ -167,55 +167,130 @@ fn cell(text: &str) -> String {
 }
 
 fn to_yaml(value: &Value, indent: usize) -> String {
-    let pad = "  ".repeat(indent);
     match value {
-        Value::Object(fields) if fields.is_empty() => "{}\n".into(),
-        Value::Object(fields) => {
+        Value::Object(map) if map.is_empty() => "{}\n".into(),
+        Value::Array(items) if items.is_empty() => "[]\n".into(),
+        Value::Object(map) => {
             let mut out = String::new();
-            for (key, child) in fields {
+            let pad = " ".repeat(indent);
+            for (key, child) in map {
                 match child {
                     Value::Object(nested) if !nested.is_empty() => {
-                        out.push_str(&format!("{pad}{key}:\n{}", to_yaml(child, indent + 1)));
+                        out.push_str(&format!(
+                            "{pad}{}:\n{}",
+                            yaml_key(key),
+                            to_yaml(child, indent + 2)
+                        ));
                     }
                     Value::Array(items) if !items.is_empty() => {
-                        out.push_str(&format!("{pad}{key}:\n"));
+                        out.push_str(&format!("{pad}{}:\n", yaml_key(key)));
                         for item in items {
-                            if item.is_object() || item.is_array() {
-                                let nested = to_yaml(item, indent + 2);
-                                let mut lines = nested.lines();
+                            if matches!(item, Value::Object(_) | Value::Array(_)) {
+                                let rendered = to_yaml(item, indent + 2);
+                                let mut lines = rendered.lines();
                                 if let Some(first) = lines.next() {
-                                    out.push_str(&format!("{pad}  - {}\n", first.trim()));
+                                    out.push_str(&format!("{pad}- {}\n", first.trim_start()));
                                 }
                                 for line in lines {
-                                    out.push_str(&format!("{pad}    {line}\n"));
+                                    out.push_str(&format!("{pad}  {line}\n"));
                                 }
                             } else {
-                                out.push_str(&format!("{pad}  - {}\n", yaml_scalar(item)));
+                                out.push_str(&format!("{pad}- {}\n", yaml_scalar(item)));
                             }
                         }
                     }
-                    _ => out.push_str(&format!("{pad}{key}: {}\n", yaml_scalar(child))),
+                    _ => out.push_str(&format!("{pad}{}: {}\n", yaml_key(key), yaml_scalar(child))),
                 }
             }
             out
         }
-        Value::Array(_) => format!("{pad}{value}\n"),
-        other => format!("{pad}{}\n", yaml_scalar(other)),
+        Value::Array(items) => {
+            let mut out = String::new();
+            let pad = " ".repeat(indent);
+            for item in items {
+                if matches!(item, Value::Object(_) | Value::Array(_)) {
+                    let rendered = to_yaml(item, indent + 2);
+                    let mut lines = rendered.lines();
+                    if let Some(first) = lines.next() {
+                        out.push_str(&format!("{pad}- {}\n", first.trim_start()));
+                    }
+                    for line in lines {
+                        out.push_str(&format!("{pad}  {line}\n"));
+                    }
+                } else {
+                    out.push_str(&format!("{pad}- {}\n", yaml_scalar(item)));
+                }
+            }
+            out
+        }
+        other => format!("{}\n", yaml_scalar(other)),
+    }
+}
+
+fn yaml_key(key: &str) -> String {
+    if key
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        key.to_owned()
+    } else {
+        format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""))
     }
 }
 
 fn yaml_scalar(value: &Value) -> String {
     match value {
-        Value::String(text) => {
-            if text.is_empty() || text.contains([':', '#', '\n', '"', '\'']) {
-                format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-            } else {
-                text.clone()
-            }
-        }
         Value::Null => "null".into(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        other => other.to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::String(value) => quote_yaml_string(value),
+        Value::Array(_) | Value::Object(_) => quote_yaml_string(&value.to_string()),
+    }
+}
+
+fn quote_yaml_string(value: &str) -> String {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || "{}[]&*#?|>!%@`'\",:".contains(ch))
+        || matches!(
+            value.to_ascii_lowercase().as_str(),
+            "null" | "true" | "false" | "yes" | "no" | "on" | "off"
+        )
+    {
+        format!(
+            "\"{}\"",
+            value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        )
+    } else {
+        value.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{quote_yaml_string, to_yaml, yaml_key};
+    use serde_json::json;
+
+    #[test]
+    fn yaml_keeps_boolean_looking_strings_and_odd_keys() {
+        let text = to_yaml(
+            &json!({
+                "flag": "true",
+                "off": "no",
+                "user:name": "a b",
+                "ok": "plain"
+            }),
+            0,
+        );
+        assert!(text.contains("flag: \"true\""), "{text}");
+        assert!(text.contains("off: \"no\""), "{text}");
+        assert!(text.contains("\"user:name\": \"a b\""), "{text}");
+        assert!(text.contains("ok: plain"), "{text}");
+        assert_eq!(yaml_key("user:name"), "\"user:name\"");
+        assert_eq!(quote_yaml_string("TRUE"), "\"TRUE\"");
     }
 }

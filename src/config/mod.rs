@@ -302,6 +302,7 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
             config.apifox_project_set = true;
         }
         if let Some(mode) = apifox.get("overwrite").and_then(Yaml::as_str) {
+            check_apifox_overwrite(mode)?;
             config.apifox_overwrite = mode.to_owned();
         }
     }
@@ -313,6 +314,7 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
             config.yapi_server_set = true;
         }
         if let Some(merge) = yapi.get("merge").and_then(Yaml::as_str) {
+            check_yapi_merge(merge)?;
             config.yapi_merge = merge.to_owned();
         }
     }
@@ -331,6 +333,7 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
         }
     }
     if let Some(strategy) = root.get("import-strategy").and_then(Yaml::as_str) {
+        check_import_strategy(strategy)?;
         config.import_strategy = strategy.to_owned();
     }
     read_category(
@@ -410,6 +413,13 @@ fn read_profile(id: &str, body: &BTreeMap<String, Yaml>) -> Result<Profile, Stri
         check_http_base(&format!("profiles.{id}.server"), &profile.server)?;
     }
     check_project_id(&profile.project_id).map_err(|error| format!("profiles.{id}: {error}"))?;
+    check_import_strategy(&profile.strategy).map_err(|error| format!("profiles.{id}: {error}"))?;
+    if !profile.token_ref.is_empty() && !declared_secret(&profile.token_ref) {
+        return Err(format!(
+            "profiles.{id}: token-ref `{}` is not a declared secret",
+            profile.token_ref
+        ));
+    }
     Ok(profile)
 }
 
@@ -782,7 +792,7 @@ pub fn check_http_base(label: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The URL Call API is about to send. Query strings are allowed; userinfo and control characters are not.
+/// The URL Call API is about to send. Query strings are allowed; userinfo, fragments, and control characters are not.
 pub fn check_call_url(value: &str) -> Result<(), String> {
     if value
         .chars()
@@ -794,10 +804,46 @@ pub fn check_call_url(value: &str) -> Result<(), String> {
         .strip_prefix("https://")
         .or_else(|| value.strip_prefix("http://"))
         .ok_or_else(|| "the call URL must start with http:// or https://".to_owned())?;
-    if rest.is_empty() || rest.starts_with('/') || rest.contains('@') || rest.contains('\\') {
-        return Err("the call URL must name a host, without user info".into());
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || rest.contains('@')
+        || rest.contains('\\')
+        || rest.contains('#')
+    {
+        return Err("the call URL must name a host, without user info or a fragment".into());
     }
     Ok(())
+}
+
+/// Apifox overwrite / import-strategy aliases accepted in `.easy-api.yaml`.
+pub fn check_apifox_overwrite(value: &str) -> Result<(), String> {
+    match value {
+        "" | "smart-merge" | "AUTO_MERGE" | "overwrite" | "OVERWRITE_EXISTING" | "create-only"
+        | "KEEP_EXISTING" => Ok(()),
+        other => Err(format!(
+            "unknown Apifox overwrite `{other}`; use smart-merge, overwrite, or create-only"
+        )),
+    }
+}
+
+/// YApi merge / import-strategy aliases accepted in `.easy-api.yaml`.
+pub fn check_yapi_merge(value: &str) -> Result<(), String> {
+    match value {
+        "" | "smart-merge" | "good" | "overwrite" | "merge" | "create-only" | "normal" => Ok(()),
+        other => Err(format!(
+            "unknown YApi merge `{other}`; use smart-merge, overwrite, or create-only"
+        )),
+    }
+}
+
+/// Shared `import-strategy` values that both platforms understand.
+pub fn check_import_strategy(value: &str) -> Result<(), String> {
+    match value {
+        "" | "smart-merge" | "overwrite" | "create-only" => Ok(()),
+        other => Err(format!(
+            "unknown import-strategy `{other}`; use smart-merge, overwrite, or create-only"
+        )),
+    }
 }
 
 fn extend_strings(into: &mut Vec<String>, value: Option<&Yaml>) {
@@ -874,10 +920,13 @@ fn parse_block(
     let first = &lines[*index].2;
     if first.starts_with("- ") || first == "-" {
         let mut items = Vec::new();
-        while *index < lines.len() && lines[*index].1 == indent && lines[*index].2.starts_with("- ")
+        while *index < lines.len()
+            && lines[*index].1 == indent
+            && (lines[*index].2.starts_with("- ") || lines[*index].2 == "-")
         {
             let (number, _, text) = &lines[*index];
-            let item = text[2..].trim();
+            // `trim()` turns a line that was only `- ` into `-`.
+            let item = if text == "-" { "" } else { text[2..].trim() };
             *index += 1;
             if item.is_empty() {
                 items.push(parse_block(lines, indent + 2, index)?);

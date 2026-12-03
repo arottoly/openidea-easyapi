@@ -1186,6 +1186,15 @@ fn operation_of(
     let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods);
     let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods)?;
     let (urls, templates) = plain_templates(urls);
+    if http_methods.is_empty() {
+        warn(
+            built,
+            format!(
+                "`{}.{}` names no HTTP method; Spring accepts every method, and export/call use GET as a stand-in",
+                ty.name, method.name
+            ),
+        );
+    }
     if !method.mapping.ignored_siblings.is_empty() {
         warn(
             built,
@@ -1262,12 +1271,14 @@ fn operation_of(
     }
     synthesize_path_params(&paths, &mut parameters);
     apply_template_patterns(&mut parameters, &templates);
-    for (name, value) in &world.config.headers {
+    for (name, _) in &world.config.headers {
+        // Keep the configured header name on the operation, but never put the
+        // header value into exported docs. Values often hold secrets.
         parameters.push(Parameter {
             name: name.clone(),
             location: ParamIn::Header,
             required: false,
-            description: value.clone(),
+            description: String::new(),
             schema: Schema::string(),
         });
     }

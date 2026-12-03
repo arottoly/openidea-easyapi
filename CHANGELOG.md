@@ -4,6 +4,13 @@
 
 - 用真实的 Spring Framework 6.2.8（`PathPattern.combine`、`RequestMethodsRequestCondition.combine`、`RequestMappingHandlerMapping`）生成对照数据，并逐项比对路径、动词、consumes/produces。
 - `/**` 与 `{*var}` 的合并、以及 `**` / `{*...}` 不在末尾的非法模式，与 Spring 6.2.8 的失败方式对齐。
+- 配置里的请求头只导出名字，不再把值写进 OpenAPI 描述。
+- cURL 使用解析到的 `Content-Type`；multipart 的 `.http` 带上 boundary。
+- Fields 的 YAML 会给看起来像布尔值的字符串和特殊键加引号。
+- TypeScript `enum` 成员名会清洗成合法标识符。
+- 未声明的 `token-ref`、未知的 `import-strategy`、以及带 `#` 的 Call URL 会被拒绝。
+- YAML 列表里单独一行的 `-`（trim 后）仍能读到后面的映射项。
+- 没有写 HTTP 方法时会警告：Spring 接受全部方法，导出/调用仍用 GET 作为占位。
 
 ## 0.3.2
 
