@@ -1,6 +1,6 @@
 //! OpenAPI 3.0.3 from the shared parse.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
@@ -35,9 +35,12 @@ pub fn openapi_value(api: &ApiFile) -> Value {
             }
         }
     }
+    let used = reachable_from(api);
     let mut schemas = Map::new();
     for (name, schema) in &api.schemas {
-        schemas.insert(name.clone(), component(schema));
+        if used.contains(name) {
+            schemas.insert(name.clone(), schema_in(schema, COMPONENTS));
+        }
     }
     let mut components = Map::new();
     if api
@@ -103,7 +106,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
             if !parameter.description.is_empty() {
                 item.insert("description".into(), json!(parameter.description));
             }
-            item.insert("schema".into(), schema_value(&parameter.schema));
+            item.insert("schema".into(), schema_in(&parameter.schema, COMPONENTS));
             Value::Object(item)
         })
         .collect();
@@ -116,7 +119,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
             "requestBody".into(),
             json!({
                 "required": true,
-                "content": {"application/json": {"schema": schema_value(body), "example": example}}
+                "content": {"application/json": {"schema": schema_in(body, COMPONENTS), "example": example}}
             }),
         );
     }
@@ -124,7 +127,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
         json!({
             "200": {
                 "description": "OK",
-                "content": {"application/json": {"schema": schema_value(response), "example": example_of(response, &api.schemas)}}
+                "content": {"application/json": {"schema": schema_in(response, COMPONENTS), "example": example_of(response, &api.schemas)}}
             }
         })
     } else {
@@ -139,21 +142,60 @@ fn example_of(schema: &Schema, schemas: &BTreeMap<String, Schema>) -> Value {
     crate::model::example(schema, schemas, &mut Vec::new(), &mut warnings)
 }
 
-pub fn schema_value(schema: &Schema) -> Value {
+const COMPONENTS: &str = "#/components/schemas/";
+
+pub(crate) fn schema_in(schema: &Schema, prefix: &str) -> Value {
     match schema {
-        Schema::Ref(name) => json!({"$ref": format!("#/components/schemas/{name}")}),
-        Schema::Inline(schema) => component_inline(schema),
+        Schema::Ref(name) => json!({"$ref": format!("{prefix}{name}")}),
+        Schema::Inline(schema) => component_inline(schema, prefix),
     }
 }
 
-fn component(schema: &Schema) -> Value {
+/// Names reachable from `schema`, including the schema itself when it is a ref.
+pub(crate) fn reachable(schema: &Schema, schemas: &BTreeMap<String, Schema>) -> BTreeSet<String> {
+    let mut used = BTreeSet::new();
+    mark(schema, schemas, &mut used);
+    used
+}
+
+fn reachable_from(api: &ApiFile) -> BTreeSet<String> {
+    let mut used = BTreeSet::new();
+    for operation in &api.operations {
+        for parameter in &operation.parameters {
+            mark(&parameter.schema, &api.schemas, &mut used);
+        }
+        if let Some(body) = &operation.body {
+            mark(body, &api.schemas, &mut used);
+        }
+        if let Some(response) = &operation.response {
+            mark(response, &api.schemas, &mut used);
+        }
+    }
+    used
+}
+
+fn mark(schema: &Schema, schemas: &BTreeMap<String, Schema>, used: &mut BTreeSet<String>) {
     match schema {
-        Schema::Ref(name) => json!({"$ref": format!("#/components/schemas/{name}")}),
-        Schema::Inline(schema) => component_inline(schema),
+        Schema::Ref(name) => {
+            if used.insert(name.clone())
+                && let Some(target) = schemas.get(name)
+            {
+                mark(target, schemas, used);
+            }
+        }
+        Schema::Inline(schema) => match &schema.body {
+            SchemaBody::Object { fields } => {
+                for field in fields {
+                    mark(&field.schema, schemas, used);
+                }
+            }
+            SchemaBody::Array(item) | SchemaBody::Map(item) => mark(item, schemas, used),
+            _ => {}
+        },
     }
 }
 
-fn component_inline(schema: &InlineSchema) -> Value {
+fn component_inline(schema: &InlineSchema, prefix: &str) -> Value {
     let mut value = Map::new();
     if let Some(description) = &schema.description {
         value.insert("description".into(), json!(description));
@@ -183,7 +225,7 @@ fn component_inline(schema: &InlineSchema) -> Value {
             let mut properties = Map::new();
             let mut required = Vec::new();
             for field in fields {
-                properties.insert(field.name.clone(), schema_value(&field.schema));
+                properties.insert(field.name.clone(), schema_in(&field.schema, prefix));
                 if field.required {
                     required.push(Value::String(field.name.clone()));
                 }
@@ -195,11 +237,11 @@ fn component_inline(schema: &InlineSchema) -> Value {
         }
         SchemaBody::Array(item) => {
             value.insert("type".into(), json!("array"));
-            value.insert("items".into(), schema_value(item));
+            value.insert("items".into(), schema_in(item, prefix));
         }
         SchemaBody::Map(item) => {
             value.insert("type".into(), json!("object"));
-            value.insert("additionalProperties".into(), schema_value(item));
+            value.insert("additionalProperties".into(), schema_in(item, prefix));
         }
         SchemaBody::Unresolved(name) => {
             value.insert("type".into(), json!("object"));

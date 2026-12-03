@@ -2,8 +2,8 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::export::openapi::schema_value;
-use crate::model::{ApiFile, HttpMethod, Operation, ParamIn, Schema};
+use crate::export::openapi::{reachable, schema_in};
+use crate::model::{ApiFile, Field, HttpMethod, Operation, ParamIn, Schema, SchemaBody};
 
 pub fn markdown(api: &ApiFile) -> String {
     let mut out = format!("# {}\n\n", api.title);
@@ -24,7 +24,7 @@ pub fn markdown(api: &ApiFile) -> String {
             out.push_str("\n\n");
         }
         if !operation.parameters.is_empty() {
-            out.push_str("| Name | In | Required |\n| --- | --- | --- |\n");
+            out.push_str("| Name | In | Required | Description |\n| --- | --- | --- | --- |\n");
             for parameter in &operation.parameters {
                 let location = match parameter.location {
                     ParamIn::Path => "path",
@@ -32,9 +32,10 @@ pub fn markdown(api: &ApiFile) -> String {
                     ParamIn::Header => "header",
                 };
                 out.push_str(&format!(
-                    "| {} | {location} | {} |\n",
-                    parameter.name,
-                    if parameter.required { "yes" } else { "no" }
+                    "| {} | {location} | {} | {} |\n",
+                    cell(&parameter.name),
+                    if parameter.required { "yes" } else { "no" },
+                    cell(&parameter.description),
                 ));
             }
             out.push('\n');
@@ -42,6 +43,10 @@ pub fn markdown(api: &ApiFile) -> String {
         if let Some(body) = &operation.body {
             out.push_str("### Request\n\n```json\n");
             out.push_str(&json_example(body, api));
+            out.push_str("\n```\n\n");
+        } else if let Some(query) = request_schema(operation) {
+            out.push_str("### Query\n\n```json\n");
+            out.push_str(&json_example(&query, api));
             out.push_str("\n```\n\n");
         }
         if let Some(response) = &operation.response {
@@ -60,24 +65,160 @@ pub fn markdown(api: &ApiFile) -> String {
 }
 
 pub fn curl(operation: &Operation, api: &ApiFile, headers: &[(String, String)]) -> String {
-    let verb = operation
-        .http_methods
-        .first()
-        .copied()
-        .unwrap_or(HttpMethod::Get);
-    let path = operation
-        .paths
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "/".into());
-    let mut lines = vec![format!(
-        "curl -X {} '{}{}'",
-        verb.as_str(),
+    blocks(operation)
+        .into_iter()
+        .map(|(verb, path)| curl_one(operation, api, headers, verb, &path))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, String)]) -> String {
+    let blocks = blocks(operation);
+    let mut names = Vec::new();
+    for (_, path) in &blocks {
+        for name in path_names(path) {
+            if !names.iter().any(|seen| seen == &name) {
+                names.push(name);
+            }
+        }
+    }
+    let mut out = format!("@baseUrl = {}\n", api.server.trim_end_matches('/'));
+    for name in &names {
+        out.push_str(&format!(
+            "@{name} = {}\n",
+            path_sample(operation, api, name)
+        ));
+    }
+    if operation.authenticated {
+        out.push_str("@token = \n");
+    }
+    for (verb, path) in blocks {
+        out.push('\n');
+        out.push_str(&format!("### {}\n", operation.summary));
+        out.push_str(&format!(
+            "{} {{{{baseUrl}}}}{}\n",
+            verb.as_str(),
+            request_path(&path, operation, api, true)
+        ));
+        write_headers(&mut out, operation, api, headers);
+        if let Some(body) = &operation.body {
+            if !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            {
+                out.push_str("Content-Type: application/json\n");
+            }
+            out.push('\n');
+            out.push_str(&json_example(body, api));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The request this command actually sends: the first verb and the first path.
+pub fn call_target(operation: &Operation, api: &ApiFile) -> (String, String) {
+    let (verb, path) = blocks(operation)
+        .into_iter()
+        .next()
+        .unwrap_or((HttpMethod::Get, "/".into()));
+    let url = format!(
+        "{}{}",
         api.server.trim_end_matches('/'),
-        fill_path(&path, false)
+        request_path(&path, operation, api, false)
+    );
+    (verb.as_str().to_owned(), url)
+}
+
+/// Body schema, or a JSON object of the query parameters when there is no body.
+pub fn request_schema(operation: &Operation) -> Option<Schema> {
+    if operation.body.is_some() {
+        return operation.body.clone();
+    }
+    let fields: Vec<Field> = operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == ParamIn::Query)
+        .map(|parameter| Field {
+            name: parameter.name.clone(),
+            required: parameter.required,
+            description: if parameter.description.is_empty() {
+                None
+            } else {
+                Some(parameter.description.clone())
+            },
+            schema: parameter.schema.clone(),
+        })
+        .collect();
+    if fields.is_empty() {
+        None
+    } else {
+        Some(Schema::inline(SchemaBody::Object { fields }))
+    }
+}
+
+pub fn sample_text_of(schema: &Schema, api: &ApiFile, hint: &str) -> String {
+    scalar_sample(schema, api, hint)
+}
+
+pub fn json_example(schema: &Schema, api: &ApiFile) -> String {
+    rendered_example(schema, api).0
+}
+
+pub fn rendered_example(schema: &Schema, api: &ApiFile) -> (String, Vec<String>) {
+    let mut warnings = Vec::new();
+    let value = crate::model::example(schema, &api.schemas, &mut Vec::new(), &mut warnings);
+    let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "null".into());
+    (text, warnings)
+}
+
+pub fn json_schema(schema: &Schema, api: &ApiFile) -> String {
+    let used = reachable(schema, &api.schemas);
+    let mut defs = Map::new();
+    for (name, item) in &api.schemas {
+        if used.contains(name) {
+            defs.insert(name.clone(), schema_in(item, "#/$defs/"));
+        }
+    }
+    let mut root = Map::new();
+    root.insert(
+        "$schema".into(),
+        json!("https://json-schema.org/draft/2020-12/schema"),
+    );
+    if let Value::Object(body) = schema_in(schema, "#/$defs/") {
+        for (key, value) in body {
+            root.insert(key, value);
+        }
+    }
+    if !defs.is_empty() {
+        root.insert("$defs".into(), Value::Object(defs));
+    }
+    serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".into())
+}
+
+fn curl_one(
+    operation: &Operation,
+    api: &ApiFile,
+    headers: &[(String, String)],
+    verb: HttpMethod,
+    path: &str,
+) -> String {
+    let url = format!(
+        "{}{}",
+        api.server.trim_end_matches('/'),
+        request_path(path, operation, api, false)
+    );
+    let mut lines = vec![format!(
+        "curl -X {} '{}'",
+        verb.as_str(),
+        url.replace('\'', "'\\''")
     )];
     for (name, value) in headers {
-        lines.push(format!("  -H '{}: {}'", name, value));
+        lines.push(format!(
+            "  -H '{}: {}'",
+            name.replace('\'', "'\\''"),
+            value.replace('\'', "'\\''")
+        ));
     }
     for parameter in operation
         .parameters
@@ -87,7 +228,14 @@ pub fn curl(operation: &Operation, api: &ApiFile, headers: &[(String, String)]) 
         if headers.iter().any(|(name, _)| name == &parameter.name) {
             continue;
         }
-        lines.push(format!("  -H '{}: '", parameter.name));
+        let sample = scalar_sample(&parameter.schema, api, &parameter.name);
+        if !sample.is_empty() {
+            lines.push(format!(
+                "  -H '{}: {}'",
+                parameter.name.replace('\'', "'\\''"),
+                sample.replace('\'', "'\\''")
+            ));
+        }
     }
     if operation.authenticated {
         lines.push("  -H 'Authorization: Bearer '".into());
@@ -102,30 +250,12 @@ pub fn curl(operation: &Operation, api: &ApiFile, headers: &[(String, String)]) 
     lines.join(" \\\n")
 }
 
-pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, String)]) -> String {
-    let verb = operation
-        .http_methods
-        .first()
-        .copied()
-        .unwrap_or(HttpMethod::Get);
-    let path = operation
-        .paths
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "/".into());
-    let mut out = format!("@baseUrl = {}\n", api.server.trim_end_matches('/'));
-    for name in path_names(&path) {
-        out.push_str(&format!("@{name} = 1\n"));
-    }
-    if operation.authenticated {
-        out.push_str("@token = \n");
-    }
-    out.push_str(&format!("\n### {}\n", operation.summary));
-    out.push_str(&format!(
-        "{} {{{{baseUrl}}}}{}\n",
-        verb.as_str(),
-        fill_path(&path, true)
-    ));
+fn write_headers(
+    out: &mut String,
+    operation: &Operation,
+    api: &ApiFile,
+    headers: &[(String, String)],
+) {
     for (name, value) in headers {
         out.push_str(&format!("{name}: {value}\n"));
     }
@@ -137,48 +267,38 @@ pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, St
         if headers.iter().any(|(name, _)| name == &parameter.name) {
             continue;
         }
-        out.push_str(&format!("{}: \n", parameter.name));
+        out.push_str(&format!(
+            "{}: {}\n",
+            parameter.name,
+            scalar_sample(&parameter.schema, api, &parameter.name)
+        ));
     }
     if operation.authenticated {
         out.push_str("Authorization: Bearer {{token}}\n");
     }
-    if let Some(body) = &operation.body {
-        out.push_str("Content-Type: application/json\n\n");
-        out.push_str(&json_example(body, api));
-        out.push('\n');
+}
+
+fn blocks(operation: &Operation) -> Vec<(HttpMethod, String)> {
+    let verbs = if operation.http_methods.is_empty() {
+        vec![HttpMethod::Get]
+    } else {
+        operation.http_methods.clone()
+    };
+    let paths = if operation.paths.is_empty() {
+        vec!["/".to_owned()]
+    } else {
+        operation.paths.clone()
+    };
+    let mut out = Vec::new();
+    for path in paths {
+        for verb in &verbs {
+            out.push((*verb, path.clone()));
+        }
     }
     out
 }
 
-pub fn json_example(schema: &Schema, api: &ApiFile) -> String {
-    let mut warnings = Vec::new();
-    let value = crate::model::example(schema, &api.schemas, &mut Vec::new(), &mut warnings);
-    serde_json::to_string_pretty(&value).unwrap_or_else(|_| "null".into())
-}
-
-pub fn json_schema(schema: &Schema, api: &ApiFile) -> String {
-    let mut defs = Map::new();
-    for (name, item) in &api.schemas {
-        defs.insert(name.clone(), schema_value(item));
-    }
-    let mut root = Map::new();
-    root.insert(
-        "$schema".into(),
-        json!("https://json-schema.org/draft/2020-12/schema"),
-    );
-    let body = schema_value(schema);
-    if let Value::Object(body) = body {
-        for (key, value) in body {
-            root.insert(key, value);
-        }
-    }
-    if !defs.is_empty() {
-        root.insert("$defs".into(), Value::Object(defs));
-    }
-    serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".into())
-}
-
-fn fill_path(path: &str, templated: bool) -> String {
+fn request_path(path: &str, operation: &Operation, api: &ApiFile, templated: bool) -> String {
     let mut out = String::new();
     let mut rest = path;
     while let Some(start) = rest.find('{') {
@@ -187,18 +307,77 @@ fn fill_path(path: &str, templated: bool) -> String {
         let Some(end) = rest.find('}') else {
             out.push('{');
             out.push_str(rest);
-            return out;
+            return with_query(out, operation, api);
         };
         let name = &rest[..end];
         rest = &rest[end + 1..];
         if templated {
             out.push_str(&format!("{{{{{name}}}}}"));
         } else {
-            out.push('1');
+            out.push_str(&encode(&path_sample(operation, api, name)));
         }
     }
     out.push_str(rest);
-    out
+    with_query(out, operation, api)
+}
+
+fn with_query(mut path: String, operation: &Operation, api: &ApiFile) -> String {
+    let query: Vec<String> = operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == ParamIn::Query)
+        .map(|parameter| {
+            format!(
+                "{}={}",
+                encode(&parameter.name),
+                encode(&scalar_sample(&parameter.schema, api, &parameter.name))
+            )
+        })
+        .collect();
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(&query.join("&"));
+    }
+    path
+}
+
+fn path_sample(operation: &Operation, api: &ApiFile, name: &str) -> String {
+    operation
+        .parameters
+        .iter()
+        .find(|parameter| parameter.location == ParamIn::Path && parameter.name == name)
+        .map(|parameter| scalar_sample(&parameter.schema, api, name))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+fn scalar_sample(schema: &Schema, api: &ApiFile, hint: &str) -> String {
+    let mut warnings = Vec::new();
+    let value =
+        crate::model::example_named(schema, &api.schemas, &mut Vec::new(), &mut warnings, hint);
+    sample_text(&value, hint)
+}
+
+fn sample_text(value: &Value, hint: &str) -> String {
+    match value {
+        Value::String(text) if text.is_empty() => {
+            if hint.is_empty() {
+                "string".into()
+            } else {
+                hint.to_owned()
+            }
+        }
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Null => "null".into(),
+        _ => {
+            if hint.is_empty() {
+                "value".into()
+            } else {
+                hint.to_owned()
+            }
+        }
+    }
 }
 
 fn path_names(path: &str) -> Vec<String> {
@@ -211,4 +390,119 @@ fn path_names(path: &str) -> Vec<String> {
         rest = &rest[end + 1..];
     }
     names
+}
+
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|").replace(['\n', '\r'], " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Constraints, InlineSchema, ParamIn, Parameter};
+
+    fn sample_api() -> (ApiFile, Operation) {
+        let mut email = Schema::string();
+        if let Schema::Inline(inline) = &mut email {
+            inline.constraints = Constraints {
+                format: Some("email".into()),
+                ..Constraints::default()
+            };
+        }
+        let operation = Operation {
+            id: "UserController.create".into(),
+            class_name: "UserController".into(),
+            method_name: "create".into(),
+            http_methods: vec![HttpMethod::Post],
+            paths: vec!["/users/{id}".into()],
+            urls: vec!["POST /users/{id}".into()],
+            summary: "Create".into(),
+            description: String::new(),
+            tags: vec!["UserController".into()],
+            parameters: vec![
+                Parameter {
+                    name: "id".into(),
+                    location: ParamIn::Path,
+                    required: true,
+                    description: String::new(),
+                    schema: Schema::inline(SchemaBody::Integer),
+                },
+                Parameter {
+                    name: "q".into(),
+                    location: ParamIn::Query,
+                    required: false,
+                    description: "Filter".into(),
+                    schema: Schema::string(),
+                },
+            ],
+            body: Some(email),
+            response: None,
+            deprecated: false,
+            authenticated: false,
+            file: "UserController.java".into(),
+            start_line: 1,
+            start_column: 0,
+        };
+        let mut schemas = std::collections::BTreeMap::new();
+        schemas.insert(
+            "UserVO".into(),
+            Schema::Inline(InlineSchema {
+                description: None,
+                nullable: false,
+                body: SchemaBody::Object { fields: Vec::new() },
+                constraints: Constraints::default(),
+            }),
+        );
+        schemas.insert(
+            "Unused".into(),
+            Schema::inline(SchemaBody::Object { fields: Vec::new() }),
+        );
+        let api = ApiFile {
+            title: "API".into(),
+            version: "0.0.0".into(),
+            server: "http://localhost:8080".into(),
+            operations: vec![operation.clone()],
+            schemas,
+            warnings: Vec::new(),
+            focus_schema: Some(Schema::Ref("UserVO".into())),
+            focus_request: None,
+            focus_response: None,
+        };
+        (api, operation)
+    }
+
+    #[test]
+    fn curl_fills_the_path_and_query() {
+        let (api, operation) = sample_api();
+        let text = curl(&operation, &api, &[("X-Tenant".into(), "demo".into())]);
+        assert!(
+            text.contains("POST 'http://localhost:8080/users/1?q=q'"),
+            "{text}"
+        );
+        assert!(text.contains("X-Tenant: demo"), "{text}");
+        assert!(text.contains("user@example.com"), "{text}");
+    }
+
+    #[test]
+    fn dto_schema_refs_point_at_local_defs() {
+        let (api, _) = sample_api();
+        let text = json_schema(&Schema::Ref("UserVO".into()), &api);
+        assert!(text.contains("\"$ref\": \"#/$defs/UserVO\""), "{text}");
+        assert!(text.contains("\"$defs\""), "{text}");
+        assert!(!text.contains("Unused"), "{text}");
+        assert!(!text.contains("#/components/schemas/"), "{text}");
+    }
 }

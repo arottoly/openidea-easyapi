@@ -2,7 +2,8 @@
 
 use crate::config::{self, Config};
 use crate::export::{
-    curl, http_request, json_example, json_schema, markdown, openapi_json, openapi_yaml,
+    call_target, curl, http_request, json_schema, markdown, openapi_json, openapi_yaml,
+    rendered_example, request_schema, sample_text_of,
 };
 use crate::integrations::{upload_apifox, upload_yapi};
 use crate::java::analyze;
@@ -15,13 +16,7 @@ use openidea_plugin::{
 pub fn run(id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
     match id {
         "copy-api-url" => copy_urls(ctx),
-        "copy-curl" => copy_text(ctx, |api| {
-            api.operations
-                .iter()
-                .map(|operation| curl(operation, api, &[]))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        }),
+        "copy-curl" => copy_curl(ctx),
         "copy-request-json" => copy_schema(ctx, true),
         "copy-response-json" => copy_schema(ctx, false),
         "copy-dto-json" => copy_focus(ctx, false),
@@ -133,13 +128,16 @@ fn copy_urls(ctx: &Invocation) -> Result<Option<String>, Error> {
     Ok(Some(copied))
 }
 
-fn copy_text(
-    ctx: &Invocation,
-    render: impl Fn(&ApiFile) -> String,
-) -> Result<Option<String>, Error> {
+fn copy_curl(ctx: &Invocation) -> Result<Option<String>, Error> {
     let api = parse_selection(ctx)?;
-    let copied = render(&api);
-    deliver_copy("Copied", &copied, &api.warnings)?;
+    let config = load_config(ctx);
+    let copied = api
+        .operations
+        .iter()
+        .map(|operation| curl(operation, &api, &config.headers))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    deliver_copy("Copied cURL", &copied, &api.warnings)?;
     Ok(Some(copied))
 }
 
@@ -149,19 +147,19 @@ fn copy_schema(ctx: &Invocation, request: bool) -> Result<Option<String>, Error>
         return Ok(None);
     };
     let schema = if request {
-        operation.body.clone().or(api.focus_request.clone())
+        request_schema(operation)
     } else {
         operation.response.clone()
     };
     let Some(schema) = schema else {
         return Err(if request {
-            "this API has no request body"
+            "this API has no request body or query parameters"
         } else {
             "this API has no response body"
         }
         .into());
     };
-    let copied = json_example(&schema, &api);
+    let (copied, warnings) = with_example_warnings(&api, &schema);
     deliver_copy(
         if request {
             "Copied request JSON"
@@ -169,7 +167,7 @@ fn copy_schema(ctx: &Invocation, request: bool) -> Result<Option<String>, Error>
             "Copied response JSON"
         },
         &copied,
-        &api.warnings,
+        &warnings,
     )?;
     Ok(Some(copied))
 }
@@ -179,10 +177,10 @@ fn copy_focus(ctx: &Invocation, as_schema: bool) -> Result<Option<String>, Error
     let Some(schema) = api.focus_schema.clone().or(api.focus_response.clone()) else {
         return Err("point the caret at a DTO, record, enum, or a method that returns one".into());
     };
-    let copied = if as_schema {
-        json_schema(&schema, &api)
+    let (copied, warnings) = if as_schema {
+        (json_schema(&schema, &api), api.warnings.clone())
     } else {
-        json_example(&schema, &api)
+        with_example_warnings(&api, &schema)
     };
     deliver_copy(
         if as_schema {
@@ -191,9 +189,20 @@ fn copy_focus(ctx: &Invocation, as_schema: bool) -> Result<Option<String>, Error
             "Copied DTO JSON"
         },
         &copied,
-        &api.warnings,
+        &warnings,
     )?;
     Ok(Some(copied))
+}
+
+fn with_example_warnings(api: &ApiFile, schema: &crate::model::Schema) -> (String, Vec<String>) {
+    let (text, extra) = rendered_example(schema, api);
+    let mut warnings = api.warnings.clone();
+    for warning in extra {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    (text, warnings)
 }
 
 fn preview(ctx: &Invocation) -> Result<Option<String>, Error> {
@@ -245,11 +254,31 @@ fn export_doc(
         read_only: true,
         actions: Vec::new(),
     })?;
-    let mut body = text.clone();
+    let count = api.operations.len();
+    let mut lines = Vec::new();
     if !note.is_empty() {
-        body = format!("{note}\n\n{body}");
+        lines.push(note);
     }
-    host::notify(NotificationLevel::Info, "Exported API", &body);
+    lines.push(format!(
+        "{count} operation{} copied to the clipboard.",
+        if count == 1 { "" } else { "s" }
+    ));
+    if !api.warnings.is_empty() {
+        lines.push(
+            api.warnings
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    let level = if api.warnings.is_empty() {
+        NotificationLevel::Info
+    } else {
+        NotificationLevel::Warning
+    };
+    host::notify(level, "Exported API", &lines.join("\n\n"));
     Ok(Some(text))
 }
 
@@ -269,46 +298,50 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         read_only: false,
         actions: Vec::new(),
     })?;
-    let verb = operation
-        .http_methods
-        .first()
-        .map(|method| method.as_str())
-        .unwrap_or("GET");
-    let path = operation.paths.first().map(String::as_str).unwrap_or("/");
-    let mut url = format!(
-        "{}{}",
-        api.server.trim_end_matches('/'),
-        concrete_path(path)
-    );
-    let query: Vec<String> = operation
-        .parameters
-        .iter()
-        .filter(|parameter| parameter.location == crate::model::ParamIn::Query)
-        .map(|parameter| format!("{}=", parameter.name))
-        .collect();
-    if !query.is_empty() {
-        url.push('?');
-        url.push_str(&query.join("&"));
-    }
+    let (verb, url) = call_target(operation, &api);
     let mut request = HttpRequest {
-        method: verb.into(),
-        url,
+        method: verb.clone(),
+        url: url.clone(),
         headers: config.headers.clone(),
         body: None,
         timeout_ms: Some(10_000),
     };
-    if let Some(body) = &operation.body {
-        request
+    for parameter in operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == crate::model::ParamIn::Header)
+    {
+        if request
             .headers
-            .push(("Content-Type".into(), "application/json".into()));
-        request.body = Some(json_example(body, &api).into_bytes());
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(&parameter.name))
+        {
+            continue;
+        }
+        let sample = sample_text_of(&parameter.schema, &api, &parameter.name);
+        if sample.is_empty() {
+            continue;
+        }
+        request.headers.push((parameter.name.clone(), sample));
+    }
+    if let Some(body) = &operation.body {
+        if !request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        {
+            request
+                .headers
+                .push(("Content-Type".into(), "application/json".into()));
+        }
+        request.body = Some(rendered_example(body, &api).0.into_bytes());
     }
     match host::fetch(&request) {
         Ok(response) => host::notify(
             NotificationLevel::Info,
             "Call API",
             &format!(
-                "{} {}",
+                "{verb} {url}\n{} {}",
                 response.status,
                 response.text().chars().take(240).collect::<String>()
             ),
@@ -316,7 +349,7 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
         Err(error) => host::notify(
             NotificationLevel::Warning,
             "Call API",
-            &format!("{error}\n\nThe HTTP request is open in an editor tab."),
+            &format!("{verb} {url}\n{error}\n\nThe HTTP request is open in an editor tab."),
         ),
     }
     Ok(Some(http))
@@ -358,7 +391,14 @@ fn parse_selection(ctx: &Invocation) -> Result<ApiFile, Error> {
         }
     }
     match combined {
-        Some(api) if !api.operations.is_empty() || api.focus_schema.is_some() => Ok(api),
+        Some(mut api) if !api.operations.is_empty() || api.focus_schema.is_some() => {
+            for error in errors {
+                if !api.warnings.contains(&error) {
+                    api.warnings.push(error);
+                }
+            }
+            Ok(api)
+        }
         _ => Err(if errors.len() == 1 {
             errors.remove(0)
         } else {
@@ -577,21 +617,6 @@ fn load_types(ctx: &Invocation, simple: &str) -> Vec<(String, String)> {
 
 fn is_generated(path: &str) -> bool {
     path.contains("/target/") || path.contains("/build/")
-}
-
-fn concrete_path(path: &str) -> String {
-    let mut out = String::new();
-    let mut rest = path;
-    while let Some(start) = rest.find('{') {
-        out.push_str(&rest[..start]);
-        out.push('1');
-        let Some(end) = rest[start..].find('}') else {
-            return out;
-        };
-        rest = &rest[start + end + 1..];
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

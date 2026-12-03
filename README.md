@@ -11,15 +11,17 @@ OpenIDEA 的 Java Spring MVC 接口导出插件。在编辑器或项目树里选
 | 菜单 | 结果 |
 | --- | --- |
 | Copy API URL | 剪贴板，一行一个 `GET /api/users/{id}`。未指定动词时写成 `*`。快捷键 `Ctrl+Alt+U`（macOS `Cmd+Alt+U`） |
-| Copy cURL | 用配置里的服务器地址拼出的 curl |
-| Copy Request JSON / Copy Response JSON | 请求体或响应的 JSON 示例 |
+| Copy cURL | 每个动词和路径一条 curl。路径、query 和请求头用示例值，并带上 `.easy-api.yaml` 里的 `headers` |
+| Copy Request JSON / Copy Response JSON | 请求体或响应的 JSON 示例。没有请求体时，复制 query 参数组成的 JSON |
 | Copy DTO as JSON / Copy DTO as JSON Schema | 光标所在类型；没有字段时用方法的返回类型 |
 | Preview API | 在只读标签页里打开 Markdown，命令结果也是这段 Markdown |
-| Export OpenAPI (JSON / YAML) / Export Markdown | 写入项目的 `easy-api/`，同时复制到剪贴板并打开标签页 |
-| Call API | 打开 IntelliJ 风格的 `.http` 标签，并按当前服务器地址发一次请求 |
+| Export OpenAPI (JSON / YAML) / Export Markdown | 写入项目的 `easy-api/`，同时复制到剪贴板并打开标签页。通知只写路径和接口数量，完整文档在剪贴板和标签页 |
+| Call API | 打开 IntelliJ 风格的 `.http` 标签，并按当前服务器地址发一次请求。query 使用示例值 |
 | Upload to Apifox / Upload to YApi | 上传同一份 OpenAPI |
 
-多个接口时，导出和上传会先让你勾选，再确认。复制 URL 不确认，类范围内的接口会全部复制。
+多个接口时，导出和上传会先让你勾选，再确认。复制 URL 不确认，类范围内的接口会全部复制。导出的 OpenAPI 只保留选中接口用到的 schema。
+
+JSON 示例里，字符串用字段名；`date`、`date-time`、`uuid`、`email` 等 format 用对应的示例值；整数和小数默认是 `1`，有 `minimum` 时用那个下界。Copy DTO as JSON Schema 里的 `$ref` 指向 `#/$defs/`。
 
 类上没有 `@Controller` 或 `@RestController` 时仍会导出，通知里给出警告。警告不进入剪贴板。
 

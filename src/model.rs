@@ -181,11 +181,23 @@ impl Schema {
 }
 
 /// JSON example for a schema. A cycle becomes `null` and is reported in `warnings`.
+///
+/// Strings use the field name, or a value that matches `format` (`date`, `email`, `uuid`, …).
 pub fn example(
     schema: &Schema,
     schemas: &BTreeMap<String, Schema>,
     stack: &mut Vec<String>,
     warnings: &mut Vec<String>,
+) -> Value {
+    example_named(schema, schemas, stack, warnings, "")
+}
+
+pub(crate) fn example_named(
+    schema: &Schema,
+    schemas: &BTreeMap<String, Schema>,
+    stack: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+    hint: &str,
 ) -> Value {
     match schema {
         Schema::Ref(name) => {
@@ -198,20 +210,25 @@ pub fn example(
                 return Value::Null;
             };
             stack.push(name.clone());
-            let value = example(target, schemas, stack, warnings);
+            let value = example_named(target, schemas, stack, warnings, hint);
             stack.pop();
             value
         }
         Schema::Inline(schema) => match &schema.body {
-            SchemaBody::String => Value::String(String::new()),
-            SchemaBody::Integer => Value::from(0),
-            SchemaBody::Number => serde_json::json!(0.0),
-            SchemaBody::Boolean => Value::Bool(false),
+            SchemaBody::String => Value::String(string_sample(schema, hint)),
+            SchemaBody::Integer => Value::from(number_sample(schema) as i64),
+            SchemaBody::Number => serde_json::json!(number_sample(schema)),
+            SchemaBody::Boolean => Value::Bool(true),
             SchemaBody::Enum(values) => Value::String(values.first().cloned().unwrap_or_default()),
-            SchemaBody::Array(item) => Value::Array(vec![example(item, schemas, stack, warnings)]),
+            SchemaBody::Array(item) => {
+                Value::Array(vec![example_named(item, schemas, stack, warnings, hint)])
+            }
             SchemaBody::Map(value) => {
                 let mut object = serde_json::Map::new();
-                object.insert("key".into(), example(value, schemas, stack, warnings));
+                object.insert(
+                    "key".into(),
+                    example_named(value, schemas, stack, warnings, "value"),
+                );
                 Value::Object(object)
             }
             SchemaBody::Object { fields } => {
@@ -219,7 +236,7 @@ pub fn example(
                 for field in fields {
                     object.insert(
                         field.name.clone(),
-                        example(&field.schema, schemas, stack, warnings),
+                        example_named(&field.schema, schemas, stack, warnings, &field.name),
                     );
                 }
                 Value::Object(object)
@@ -229,5 +246,26 @@ pub fn example(
                 Value::Null
             }
         },
+    }
+}
+
+fn string_sample(schema: &InlineSchema, hint: &str) -> String {
+    match schema.constraints.format.as_deref() {
+        Some("date") => "2020-01-01".into(),
+        Some("date-time") => "2020-01-01T00:00:00Z".into(),
+        Some("time") => "00:00:00".into(),
+        Some("uuid") => "00000000-0000-0000-0000-000000000000".into(),
+        Some("uri") => "https://example.com".into(),
+        Some("email") => "user@example.com".into(),
+        _ if !hint.is_empty() => hint.to_owned(),
+        _ => "string".into(),
+    }
+}
+
+fn number_sample(schema: &InlineSchema) -> f64 {
+    match schema.constraints.minimum {
+        Some(min) if schema.constraints.exclusive_minimum => min + 1.0,
+        Some(min) => min,
+        None => 1.0,
     }
 }

@@ -39,6 +39,9 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 - 组合注解只处理一种情况：注解声明自身带有 Spring 映射注解。使用处的 `value` / `path` 覆盖元注解路径。不实现完整的 `@AliasFor`。
 - 找不到的类型导出为 unresolved，并写入警告。路径表达式无法解析或动词交集为空时，该方法失败。
 - 循环类型在 schema 里是 `$ref`，JSON 示例里是 `null` 并带警告。
+- 字符串示例用字段名。`format` 为 `date`、`date-time`、`time`、`uuid`、`uri`、`email` 时用固定示例。整数和小数默认 `1`，有 `minimum` 时用下界（`exclusiveMinimum` 再加 1）。
+- OpenAPI 的 `$ref` 是 `#/components/schemas/`。Copy DTO as JSON Schema 的 `$ref` 是 `#/$defs/`，并且只写出从该类型能到达的 schema。导出的 OpenAPI 只保留选中接口能到达的 schema。
+- cURL 和 `.http` 对每个动词 × 路径各写一条。路径和 query 用上面的示例值，并带上配置里的 `headers`。Call API 不发送假的 Bearer 令牌；`.http` 里仍写 `@token`。
 
 `Project::language_server_request` 拒绝 LSP 方法。`Project::symbols` 不是类型检查器。JDT 和 JavaParser 不能放进 WASM 组件。跨文件类型用 `project.read` 和 `find_files("**/{Name}.java")`，继续用 Tree-sitter。
 
