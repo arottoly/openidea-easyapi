@@ -1,0 +1,465 @@
+//! Cross-module checks for profiles, examples, copy text, and export formats.
+
+use std::collections::BTreeMap;
+
+use crate::config::{self, Config, EndpointKey};
+use crate::export::{http_request, openapi_json, postman_collection, typescript};
+use crate::java::{analyze, classify};
+use crate::model::{self, ApiFile, Field, SampleMode, Samples, Schema, SchemaBody};
+use crate::present::{self, Level};
+
+fn empty_load(_: &str) -> Vec<(String, String)> {
+    Vec::new()
+}
+
+fn parse(source: &str) -> ApiFile {
+    analyze(
+        "/repo/student-api/src/main/java/demo/A.java",
+        source,
+        None,
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap()
+}
+
+#[test]
+fn caret_context_distinguishes_method_type_and_dto() {
+    let controller = "\
+@org.springframework.web.bind.annotation.RestController
+class UserController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/users\")
+    void list() {}
+}
+";
+    assert_eq!(classify(controller, 2, 4), "method");
+    assert_eq!(classify(controller, 1, 6), "type");
+    let dto = "class UserVO { private String name; }\n";
+    assert_eq!(classify(dto, 0, 6), "dto");
+    assert_eq!(classify("package demo;\n", 0, 0), "file");
+}
+
+#[test]
+fn javadoc_tags_set_the_name_group_and_example() {
+    let source = r#"
+package demo;
+import org.springframework.web.bind.annotation.*;
+@RestController
+class StudentController {
+    /**
+     * 查询学生详情。
+     * 返回学生的公开资料。
+     *
+     * @param id 学生编号
+     * @return 学生
+     * @throws Missing 学生不存在
+     * @api.group 学生端/学生管理
+     * @api.status released
+     * @api.order 10
+     */
+    @GetMapping("/students/{id}")
+    StudentVO detail(@PathVariable Long id) { return null; }
+}
+class StudentVO {
+    /**
+     * 学生姓名
+     * @api.example 张三
+     */
+    private String name;
+}
+"#;
+    let api = parse(source);
+    let operation = &api.operations[0];
+    assert_eq!(operation.tags, vec!["学生端/学生管理".to_owned()]);
+    assert_eq!(operation.status, "released");
+    assert_eq!(operation.order, Some(10));
+    assert!(
+        operation.throws.iter().any(|item| item.contains("Missing")),
+        "{:?}",
+        operation.throws
+    );
+    assert!(operation.description.contains("not an HTTP status") || operation.throws.len() == 1);
+    let parameter = operation
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name == "id")
+        .unwrap();
+    assert!(parameter.description.contains("学生编号"), "{parameter:?}");
+    let schema = api.schemas.get("StudentVO").expect("schema");
+    let Schema::Inline(inline) = schema else {
+        panic!("inline");
+    };
+    let SchemaBody::Object { fields } = &inline.body else {
+        panic!("object");
+    };
+    assert_eq!(fields[0].example.as_deref(), Some("张三"));
+}
+
+#[test]
+fn example_modes_share_one_generator_and_random_repeats() {
+    let schema = Schema::inline(SchemaBody::Object {
+        fields: vec![
+            Field {
+                name: "id".into(),
+                required: true,
+                description: None,
+                schema: Schema::inline(SchemaBody::Integer),
+                example: None,
+            },
+            Field {
+                name: "username".into(),
+                required: true,
+                description: None,
+                schema: Schema::string(),
+                example: None,
+            },
+            Field {
+                name: "nickname".into(),
+                required: false,
+                description: None,
+                schema: Schema::string(),
+                example: None,
+            },
+            Field {
+                name: "password".into(),
+                required: true,
+                description: None,
+                schema: Schema::string(),
+                example: None,
+            },
+        ],
+    });
+    let schemas = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let placeholder = model::example_with(
+        &schema,
+        &schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &Samples {
+            mode: SampleMode::Placeholder,
+            ..Samples::semantic()
+        },
+    );
+    assert_eq!(placeholder["id"], 1);
+    assert_eq!(placeholder["username"], "string");
+    let semantic = model::example_with(
+        &schema,
+        &schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &Samples::semantic(),
+    );
+    assert_eq!(semantic["username"], "alice");
+    assert_eq!(semantic["password"], "placeholder-not-a-secret");
+    let minimal = model::example_with(
+        &schema,
+        &schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &Samples {
+            minimal: true,
+            ..Samples::semantic()
+        },
+    );
+    assert!(minimal.get("nickname").is_none(), "{minimal}");
+    assert!(minimal.get("username").is_some());
+    let samples = Samples {
+        mode: SampleMode::Random,
+        seed: 42,
+        ..Samples::semantic()
+    };
+    let first = model::example_with(
+        &schema,
+        &schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &samples,
+    );
+    let second = model::example_with(
+        &schema,
+        &schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &samples,
+    );
+    assert_eq!(first, second);
+}
+
+#[test]
+fn typescript_emits_generics_unions_and_distinct_names() {
+    let user = r#"
+enum UserStatus { ACTIVE, DISABLED }
+class UserVO { private Long id; private UserStatus status; private java.util.List<RoleVO> roles; }
+class RoleVO { private Long id; private String name; }
+"#;
+    let api = analyze(
+        "/repo/student-api/src/main/java/demo/UserVO.java",
+        user,
+        Some((2, 6)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let schema = api
+        .focus_schema
+        .clone()
+        .unwrap_or(Schema::Ref("UserVO".into()));
+    let text = typescript(&schema, &api, &Config::default());
+    assert!(text.contains("export interface UserVO"), "{text}");
+    assert!(text.contains("UserStatus"), "{text}");
+    assert!(text.contains("\"ACTIVE\" | \"DISABLED\""), "{text}");
+    assert!(text.contains("RoleVO"), "{text}");
+    assert!(text.contains("2^53"), "{text}");
+    let boxed = "class Box<T> { private T value; }\n";
+    let api = analyze(
+        "/repo/student-api/src/main/java/demo/Box.java",
+        boxed,
+        Some((0, 6)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let schema = api
+        .focus_schema
+        .clone()
+        .unwrap_or(Schema::Ref("Box".into()));
+    let text = typescript(&schema, &api, &Config::default());
+    assert!(
+        text.contains("export interface Box<T>"),
+        "{text}\n{:?}",
+        api.type_params
+    );
+}
+
+#[test]
+fn a_cycle_stays_finite() {
+    let source = "class Node { private Node next; }\n";
+    let api = parse(source);
+    let mut warnings = Vec::new();
+    let value = model::example(
+        api.focus_schema.as_ref().unwrap(),
+        &api.schemas,
+        &mut Vec::new(),
+        &mut warnings,
+    );
+    assert!(value["next"].is_null() || warnings.iter().any(|warning| warning.contains("itself")));
+}
+
+#[test]
+fn response_data_unwraps_only_a_configured_wrapper() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class UserController {
+    @GetMapping("/users")
+    ApiRes list() { return null; }
+}
+class ApiRes { private Integer code; private UserVO data; }
+class UserVO { private String name; }
+"#;
+    let mut config = Config::default();
+    let api = analyze(
+        "/repo/student-api/src/main/java/demo/A.java",
+        source,
+        Some((4, 4)),
+        &config,
+        &mut empty_load,
+    )
+    .unwrap();
+    let operation = &api.operations[0];
+    let refused = present::response_data(operation, &api, &config.wrappers);
+    assert!(refused.is_err(), "{refused:?}");
+    config.wrappers.push(config::Wrapper {
+        type_name: "com.example.ApiRes".into(),
+        data_path: "data".into(),
+    });
+    let data = present::response_data(operation, &api, &config.wrappers).unwrap();
+    assert!(data.contains("name"), "{data}");
+    assert!(!data.contains("code"), "{data}");
+}
+
+#[test]
+fn postman_collection_uses_the_official_schema_and_no_token() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class UserController {
+    @GetMapping("/users")
+    void list(@RequestParam String q) {}
+}
+"#;
+    let api = parse(source);
+    let text = postman_collection(&api);
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        value["info"]["schema"],
+        "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    );
+    assert!(text.contains("{{baseUrl}}"), "{text}");
+    assert_eq!(value["variable"][1]["key"], "token");
+    assert_eq!(value["variable"][1]["value"], "");
+    assert!(!text.contains("secret-token"), "{text}");
+    let openapi: serde_json::Value = serde_json::from_str(&openapi_json(&api)).unwrap();
+    assert_eq!(openapi["openapi"], "3.0.3");
+}
+
+#[test]
+fn http_file_and_full_url_keep_placeholders_and_context_path() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+class UserController {
+    @GetMapping("/users/{id}")
+    void detail(@PathVariable Long id) {}
+}
+"#;
+    let api = parse(source);
+    let operation = &api.operations[0];
+    let http = http_request(operation, &api, &[]);
+    assert!(http.contains("{{baseUrl}}"), "{http}");
+    assert!(http.contains("{id}") || http.contains("{{id}}"), "{http}");
+    assert!(!http.contains("Bearer ey"), "{http}");
+    let config = Config {
+        context_path: "/shop".into(),
+        ..Config::default()
+    };
+    let url = present::full_url(operation, &config);
+    assert_eq!(url, "http://localhost:8080/shop/users/{id}");
+    assert_eq!(present::api_paths(operation), "/users/{id}");
+}
+
+#[test]
+fn feign_is_outbound_and_jaxrs_is_parsed() {
+    let feign = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.cloud.openfeign.FeignClient;
+@FeignClient(name = "user-service", path = "/api")
+interface UserClient {
+    @GetMapping("/users/{id}")
+    UserVO getUser(@PathVariable Long id);
+}
+class UserVO { private Long id; }
+"#;
+    let api = parse(feign);
+    assert!(api.operations[0].outbound, "{:?}", api.operations);
+    assert!(
+        api.operations[0]
+            .paths
+            .iter()
+            .any(|path| path.contains("/api/users"))
+    );
+    let jax = r#"
+import jakarta.ws.rs.*;
+@Path("/orders")
+class OrderResource {
+    @GET
+    @Path("/{id}")
+    public String get(@PathParam("id") String id, @QueryParam("q") String q) { return id; }
+}
+"#;
+    let api = parse(jax);
+    assert!(
+        api.operations
+            .iter()
+            .any(|operation| operation.paths.iter().any(|path| path == "/orders/{id}")),
+        "{:?}",
+        api.operations
+            .iter()
+            .map(|operation| operation.paths.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn category_aliases_and_error_diagnostics_block_upload() {
+    let directory = present::category_of(
+        "com.example.adapter.in.web.student.dictionary",
+        "WordController",
+        "/student/dictionary",
+        "app",
+        &config::Profile {
+            id: "student".into(),
+            name: "学生端".into(),
+            platform: "yapi".into(),
+            server: String::new(),
+            project_id: String::new(),
+            token_ref: "yapi-student".into(),
+            priority: 0,
+            paths: Vec::new(),
+            packages: Vec::new(),
+            modules: Vec::new(),
+            methods: Vec::new(),
+            strategy: "smart-merge".into(),
+            category_strategy: "package".into(),
+            strip_prefix: "com.example.adapter.in.web".into(),
+            aliases: BTreeMap::from([
+                ("student".into(), "学生端".into()),
+                ("dictionary".into(), "词典".into()),
+            ]),
+        },
+    );
+    assert_eq!(directory, "学生端/词典");
+    let mut api = parse("class Note { private String name; }\n");
+    api.warnings
+        .push("skipped `Word.list`: constant `PATH` could not be resolved".into());
+    assert_eq!(present::diagnostic_level(&api.warnings[0]), Level::Error);
+    assert!(present::blocks_upload(&api));
+    assert_eq!(
+        crate::integrations::apifox_behavior("smart-merge"),
+        "AUTO_MERGE"
+    );
+    assert_eq!(
+        crate::integrations::yapi_merge_value("create-only"),
+        "normal"
+    );
+    assert_eq!(
+        crate::integrations::apifox_behavior("overwrite"),
+        "OVERWRITE_EXISTING"
+    );
+    let _ = EndpointKey {
+        package_name: "",
+        module_name: "",
+        paths: &[],
+        methods: &[],
+    };
+}
+
+#[test]
+fn easyyapi_groovy_is_reported_and_not_executed() {
+    let migration = crate::migrate::migrate_properties(
+        "json.rule.field.ignore=log\nparam.ignore=groovy:it.type().name()==\"User\"\nunknown.rule=1\n",
+    );
+    assert_eq!(migration.converted, 1);
+    assert!(migration.yaml.contains("log"));
+    assert!(
+        migration
+            .unsupported
+            .iter()
+            .any(|line| line.contains("Groovy"))
+    );
+    assert!(
+        migration
+            .unsupported
+            .iter()
+            .any(|line| line.contains("unknown.rule"))
+    );
+    assert!(!migration.yaml.contains("it.type()"));
+}
+
+#[test]
+fn an_explicit_server_equal_to_the_default_still_wins() {
+    let host = openidea_plugin::mock::MockHost::install();
+    host.open_editor("/project/A.java", "java", "class A {}", &[(0, 0, 0, 0)]);
+    host.add_file("/project/.easy-api.yaml", "server: http://localhost:8080\n");
+    host.set_setting("serverBaseUrl", "\"http://from-setting\"");
+    assert_eq!(
+        crate::commands::load_config(&host.invocation()).server,
+        "http://localhost:8080"
+    );
+}

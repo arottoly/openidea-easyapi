@@ -1,0 +1,78 @@
+# 可选的项目配置。令牌只写 token-ref，值放在 OpenIDEA 的密钥里。
+# 已声明的名称：apifox-token、yapi-token、apifox-admin、yapi-student、yapi-teacher。
+
+version: 1
+
+info:
+  title: Shop
+  version: "1.0"
+
+server: http://localhost:8080
+contextPath: /shop
+
+defaults:
+  profile: student
+
+profiles:
+  student:
+    name: 学生端接口
+    platform: yapi
+    server: https://yapi.example.com
+    token-ref: yapi-student
+    priority: 1
+    match:
+      paths:
+        - /student/**
+    category:
+      strategy: package
+      strip-prefix: com.example.student
+      aliases:
+        student: 学生端
+        dictionary: 词典
+    import-strategy: smart-merge
+
+  admin:
+    name: 管理端接口
+    platform: apifox
+    project-id: "123456"
+    token-ref: apifox-admin
+    match:
+      packages:
+        - com.example.admin.**
+      paths:
+        - /admin/**
+    import-strategy: smart-merge
+
+rules:
+  ignore:
+    parameters:
+      types:
+        - com.example.auth.CurrentUser
+    fields:
+      - "**.serialVersionUID"
+    endpoints:
+      - /internal/**
+  types:
+    java.time.LocalDate:
+      type: string
+      format: date
+  examples:
+    fields:
+      username: alice
+
+examples:
+  mode: example
+  collection-size: 1
+  max-depth: 8
+  seed: 1
+
+response:
+  wrappers:
+    - type: com.example.common.ApiRes
+      data-path: data
+
+typescript:
+  style: interface
+  include-comments: true
+  include-dependencies: true
+  enum-style: union

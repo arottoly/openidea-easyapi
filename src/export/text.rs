@@ -103,17 +103,58 @@ pub fn http_request(operation: &Operation, api: &ApiFile, headers: &[(String, St
         ));
         write_headers(&mut out, operation, api, headers);
         if let Some(body) = &operation.body {
+            let content = if operation.body_content.is_empty() {
+                "application/json"
+            } else {
+                operation.body_content.as_str()
+            };
             if !headers
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             {
-                out.push_str("Content-Type: application/json\n");
+                out.push_str(&format!("Content-Type: {content}\n"));
             }
             out.push('\n');
-            out.push_str(&json_example(body, api));
+            if content.contains("multipart") {
+                out.push_str(&multipart_body(body, api));
+            } else {
+                out.push_str(&json_example(body, api));
+            }
             out.push('\n');
         }
     }
+    out
+}
+
+fn multipart_body(schema: &Schema, api: &ApiFile) -> String {
+    let Schema::Inline(inline) = schema else {
+        return json_example(schema, api);
+    };
+    let SchemaBody::Object { fields } = &inline.body else {
+        return json_example(schema, api);
+    };
+    let mut out = String::new();
+    for field in fields {
+        out.push_str("--EasyApiBoundary\n");
+        let file = matches!(
+            &field.schema,
+            Schema::Inline(inline) if inline.constraints.format.as_deref() == Some("binary")
+        );
+        if file {
+            out.push_str(&format!(
+                "Content-Disposition: form-data; name=\"{}\"; filename=\"{}.bin\"\n\n",
+                field.name, field.name
+            ));
+            out.push_str(&format!("< ./{}.bin\n", field.name));
+        } else {
+            out.push_str(&format!(
+                "Content-Disposition: form-data; name=\"{}\"\n\n{}\n",
+                field.name,
+                json_example(&field.schema, api)
+            ));
+        }
+    }
+    out.push_str("--EasyApiBoundary--\n");
     out
 }
 
@@ -149,6 +190,7 @@ pub fn request_schema(operation: &Operation) -> Option<Schema> {
                 Some(parameter.description.clone())
             },
             schema: parameter.schema.clone(),
+            example: None,
         })
         .collect();
     if fields.is_empty() {
@@ -168,7 +210,14 @@ pub fn json_example(schema: &Schema, api: &ApiFile) -> String {
 
 pub fn rendered_example(schema: &Schema, api: &ApiFile) -> (String, Vec<String>) {
     let mut warnings = Vec::new();
-    let value = crate::model::example(schema, &api.schemas, &mut Vec::new(), &mut warnings);
+    let value = crate::model::example_with(
+        schema,
+        &api.schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &api.samples(),
+    );
     let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "null".into());
     (text, warnings)
 }
@@ -353,8 +402,14 @@ fn path_sample(operation: &Operation, api: &ApiFile, name: &str) -> String {
 
 fn scalar_sample(schema: &Schema, api: &ApiFile, hint: &str) -> String {
     let mut warnings = Vec::new();
-    let value =
-        crate::model::example_named(schema, &api.schemas, &mut Vec::new(), &mut warnings, hint);
+    let value = crate::model::example_with(
+        schema,
+        &api.schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        hint,
+        &api.samples(),
+    );
     sample_text(&value, hint)
 }
 
@@ -458,6 +513,14 @@ mod tests {
             file: "UserController.java".into(),
             start_line: 1,
             start_column: 0,
+            package_name: "shop".into(),
+            module_name: String::new(),
+            outbound: false,
+            response_type: String::new(),
+            throws: Vec::new(),
+            status: String::new(),
+            order: None,
+            mock: String::new(),
         };
         let mut schemas = std::collections::BTreeMap::new();
         schemas.insert(
@@ -483,6 +546,13 @@ mod tests {
             focus_schema: Some(Schema::Ref("UserVO".into())),
             focus_request: None,
             focus_response: None,
+            type_params: std::collections::BTreeMap::new(),
+            sample_mode: "example".into(),
+            sample_seed: 1,
+            sample_size: 1,
+            sample_minimal: false,
+            sample_depth: 8,
+            sample_names: std::collections::BTreeMap::new(),
         };
         (api, operation)
     }

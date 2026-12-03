@@ -77,11 +77,24 @@ pub fn analyze(
             }
             continue;
         }
-        if config.ignores_operation(&ty.name, &method.name) {
+        if config.ignores_operation(&ty.name, &method.name) || method.docs.api_ignore {
+            built.warnings.push(format!(
+                "ignored `{}.{}` because a project rule or @api.ignore says so",
+                ty.name, method.name
+            ));
             continue;
         }
         match operation_of(&mut world, &mut built, &ty, &method) {
-            Ok(operation) => operations.push(operation),
+            Ok(operation) => {
+                if operation.paths.iter().any(|path| config.ignores_path(path)) {
+                    built.warnings.push(format!(
+                        "ignored `{}` because rules.ignore.endpoints matches it",
+                        operation.urls.join(", ")
+                    ));
+                } else {
+                    operations.push(operation);
+                }
+            }
             Err(error) if selection.single_method => return Err(error),
             Err(error) => built
                 .warnings
@@ -122,19 +135,39 @@ pub fn analyze(
     Ok(ApiFile {
         title: config.title.clone(),
         version: config.version.clone(),
-        server: config.server.clone(),
+        server: join_context(&config.server, &config.context_path),
         operations,
         schemas: built.schemas,
         warnings: built.warnings,
         focus_schema,
         focus_request,
         focus_response,
+        type_params: built.type_params,
+        sample_mode: config.example_mode.clone(),
+        sample_seed: config.example_seed,
+        sample_size: config.example_collection,
+        sample_minimal: config.example_minimal,
+        sample_depth: config.example_depth,
+        sample_names: config.example_fields.clone(),
     })
+}
+
+fn join_context(server: &str, context: &str) -> String {
+    let context = context.trim().trim_matches('/');
+    if context.is_empty() {
+        return server.to_owned();
+    }
+    let server = server.trim_end_matches('/');
+    if server.ends_with(&format!("/{context}")) {
+        server.to_owned()
+    } else {
+        format!("{server}/{context}")
+    }
 }
 
 fn not_endpoint(method: &str) -> String {
     format!(
-        "`{method}` is not a Spring MVC endpoint. Recognized mappings are @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, @PatchMapping, and annotations that are themselves annotated with one of those."
+        "`{method}` is not a Spring MVC endpoint. Recognized mappings are @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, @PatchMapping, JAX-RS @Path with @GET/@POST/@PUT/@DELETE/@PATCH, and annotations that are themselves annotated with one of those."
     )
 }
 
@@ -182,6 +215,7 @@ fn query_object(parameters: &[Parameter]) -> Option<Schema> {
                 Some(parameter.description.clone())
             },
             schema: parameter.schema.clone(),
+            example: None,
         })
         .collect();
     if fields.is_empty() {
@@ -347,6 +381,7 @@ struct JType {
     class_mapping: bool,
     /// Set when the file named this type but the tree could not be read.
     unresolved: Option<String>,
+    outbound: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -391,6 +426,7 @@ struct JMethod {
     produces: Vec<String>,
     consumes: Vec<String>,
     inherited: bool,
+    docs: JavaDoc,
 }
 
 #[derive(Clone)]
@@ -412,6 +448,8 @@ struct JField {
     constraints: Constraints,
     skip: bool,
     access: FieldAccess,
+    example: Option<String>,
+    required_conflict: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -445,6 +483,7 @@ impl Ty {
 struct Built {
     schemas: BTreeMap<String, Schema>,
     warnings: Vec<String>,
+    type_params: BTreeMap<String, Vec<String>>,
 }
 
 fn ingest(world: &mut World, path: &str, source: &str) -> Result<(), String> {
@@ -608,7 +647,20 @@ fn extract_type(
         interfaces: implemented(node, source),
         class_mapping: mapping.0.present,
         unresolved: None,
+        outbound: false,
     };
+    for annotation in annotations(node) {
+        if annotation_name(annotation, source) != "FeignClient" {
+            continue;
+        }
+        ty.outbound = true;
+        if let Some(path) = ann_string(&annotation, source, &["path"])
+            && ty.class_paths.is_empty()
+        {
+            ty.class_paths.push(path);
+            ty.class_mapping = true;
+        }
+    }
     if kind == Kind::Annotation {
         ty.meta_present =
             !ty.class_paths.is_empty() || !ty.class_methods.is_empty() || mapping.0.present;
@@ -689,13 +741,14 @@ fn extract_method(
         .child_by_field_name("type")
         .map(|ty| read_ty(ty, source))
         .unwrap_or(Ty::Void);
-    let description = doc_text(node, source);
-    let summary = description
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('.')
-        .to_owned();
+    let docs = parse_javadoc(&raw_doc(node, source));
+    for param in &mut params {
+        if param.description.is_empty()
+            && let Some(text) = docs.params.get(&param.name)
+        {
+            param.description = text.clone();
+        }
+    }
     Some(JMethod {
         name,
         start: node.start_byte(),
@@ -704,17 +757,27 @@ fn extract_method(
         unhandled,
         params,
         ret,
-        summary,
-        description,
-        deprecated: annotations(node)
-            .into_iter()
-            .any(|annotation| annotation_name(annotation, source) == "Deprecated"),
+        summary: if docs.api_name.is_empty() {
+            docs.summary.clone()
+        } else {
+            docs.api_name.clone()
+        },
+        description: if docs.api_description.is_empty() {
+            docs.body.clone()
+        } else {
+            docs.api_description.clone()
+        },
+        deprecated: docs.deprecated.is_some()
+            || annotations(node)
+                .into_iter()
+                .any(|annotation| annotation_name(annotation, source) == "Deprecated"),
         authenticated: false,
         syntax_error: node.has_error(),
         owner_path: path.to_owned(),
         produces: media_list(node, source, "produces"),
         consumes: media_list(node, source, "consumes"),
         inherited: false,
+        docs,
     })
 }
 
@@ -776,7 +839,7 @@ fn push_fields(node: Node, source: &str, fields: &mut Vec<JField>) {
         return;
     };
     let ty = read_ty(ty_node, source);
-    let skip = has_modifier(node, "static")
+    let mut skip = has_modifier(node, "static")
         || annotations(node)
             .iter()
             .any(|annotation| annotation_name(*annotation, source) == "JsonIgnore");
@@ -785,25 +848,49 @@ fn push_fields(node: Node, source: &str, fields: &mut Vec<JField>) {
             .then(|| ann_string(annotation, source, &["value"]))
             .flatten()
     });
-    let description = annotations(node).iter().find_map(|annotation| {
+    let field_docs = parse_javadoc(&raw_doc(node, source));
+    let schema_example = annotations(node).iter().find_map(|annotation| {
         let simple = annotation_name(*annotation, source);
-        if matches!(simple.as_str(), "Schema" | "ApiModelProperty") {
-            ann_string(annotation, source, &["description", "value"])
-        } else {
-            None
-        }
+        (matches!(simple.as_str(), "Schema" | "ApiModelProperty"))
+            .then(|| ann_string(annotation, source, &["example"]))
+            .flatten()
     });
-    let description = description.or_else(|| {
-        let text = doc_text(node, source);
-        if text.is_empty() { None } else { Some(text) }
-    });
+    let example = if field_docs.api_example.is_empty() {
+        schema_example
+    } else {
+        Some(field_docs.api_example.clone())
+    };
+    let description = if !field_docs.api_description.is_empty() {
+        Some(field_docs.api_description.clone())
+    } else {
+        annotations(node)
+            .iter()
+            .find_map(|annotation| {
+                let simple = annotation_name(*annotation, source);
+                if matches!(simple.as_str(), "Schema" | "ApiModelProperty") {
+                    ann_string(annotation, source, &["description", "value"])
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if field_docs.prose.is_empty() {
+                    None
+                } else {
+                    Some(field_docs.prose.clone())
+                }
+            })
+    };
     let access = field_access(node, source);
-    let required = annotations(node).iter().any(|annotation| {
+    let annotated_required = annotations(node).iter().any(|annotation| {
         matches!(
             annotation_name(*annotation, source).as_str(),
             "NotNull" | "NotBlank" | "NotEmpty"
         )
     });
+    let required_conflict = annotated_required && field_docs.api_required == Some(false);
+    let required = annotated_required || field_docs.api_required == Some(true);
+    skip = skip || field_docs.api_ignore;
     let mut constraints = Constraints::default();
     for annotation in annotations(node) {
         apply_constraint(&annotation, source, &mut constraints);
@@ -831,6 +918,8 @@ fn push_fields(node: Node, source: &str, fields: &mut Vec<JField>) {
             constraints: constraints.clone(),
             skip,
             access,
+            example: example.clone(),
+            required_conflict,
         });
     }
 }
@@ -862,6 +951,8 @@ fn record_components(node: Node, source: &str, fields: &mut Vec<JField>) {
             constraints,
             skip: false,
             access: field_access(child, source),
+            example: None,
+            required_conflict: false,
         });
     }
 }
@@ -1057,6 +1148,7 @@ fn placeholder(path: &str, name: &str, _error: &str) -> JType {
         interfaces: Vec::new(),
         class_mapping: false,
         unresolved: Some(_error.to_owned()),
+        outbound: false,
     }
 }
 
@@ -1121,15 +1213,55 @@ fn operation_of(
             .unwrap_or_else(|| "application/json".into());
     }
     let (response, response_content) = response_of(world, built, method);
+    let path_for_category = urls
+        .first()
+        .and_then(|line| line.split_once(' ').map(|(_, path)| path.to_owned()))
+        .unwrap_or_default();
+    let module_name = module_of(&method.owner_path);
+    let configured = crate::present::category_from_config(
+        &ty.package,
+        &ty.name,
+        &path_for_category,
+        &module_name,
+        world.config,
+    );
     let mut tags = Vec::new();
-    if !ty.tag.is_empty() {
+    if !configured.is_empty() {
+        tags.push(configured);
+    } else if !method.docs.api_group.is_empty() {
+        tags.push(method.docs.api_group.clone());
+    } else if !ty.tag.is_empty() {
         tags.push(ty.tag.clone());
     }
-    if !world.config.group.is_empty() {
+    if !world.config.group.is_empty() && !tags.contains(&world.config.group) {
         tags.push(world.config.group.clone());
     }
     if tags.is_empty() {
         tags.push(ty.name.clone());
+    }
+    let mut description = if method.description.is_empty() {
+        method.docs.body.clone()
+    } else {
+        method.description.clone()
+    };
+    if let Some(note) = &method.docs.deprecated
+        && !note.is_empty()
+        && !description.contains(note)
+    {
+        description.push_str("\n\nDeprecated: ");
+        description.push_str(note);
+    }
+    if !method.docs.since.is_empty() {
+        description.push_str("\n\nSince: ");
+        description.push_str(&method.docs.since);
+    }
+    if !method.docs.throws.is_empty() {
+        description.push_str("\n\nThrows (not an HTTP status):\n");
+        for item in &method.docs.throws {
+            description.push_str("- ");
+            description.push_str(item);
+            description.push('\n');
+        }
     }
     let point = position(
         world
@@ -1157,7 +1289,7 @@ fn operation_of(
         } else {
             method.summary.clone()
         },
-        description: method.description.clone(),
+        description,
         tags,
         parameters,
         body,
@@ -1176,7 +1308,43 @@ fn operation_of(
         file: method.owner_path.clone(),
         start_line: point.line,
         start_column: point.character,
+        package_name: ty.package.clone(),
+        module_name,
+        outbound: ty.outbound,
+        response_type: ty_label(&method.ret),
+        throws: method.docs.throws.clone(),
+        status: method.docs.api_status.clone(),
+        order: method.docs.api_order,
+        mock: method.docs.api_mock.clone(),
     })
+}
+
+fn module_of(path: &str) -> String {
+    for marker in ["/src/main/java/", "/src/test/java/", "/src/main/kotlin/"] {
+        if let Some(index) = path.find(marker) {
+            let prefix = &path[..index];
+            return prefix.rsplit(['/', '\\']).next().unwrap_or("").to_owned();
+        }
+    }
+    String::new()
+}
+
+fn ty_label(ty: &Ty) -> String {
+    match ty {
+        Ty::Void => "void".into(),
+        Ty::Named { name, args, array } => {
+            let mut text = name.clone();
+            if !args.is_empty() {
+                text.push('<');
+                text.push_str(&args.iter().map(ty_label).collect::<Vec<_>>().join(", "));
+                text.push('>');
+            }
+            if *array {
+                text.push_str("[]");
+            }
+            text
+        }
+    }
 }
 
 fn bind_param(
@@ -1231,7 +1399,24 @@ fn bind_param(
         push_part(body, body_content, &name, schema);
         return Ok(());
     }
-    if let Some(name) = param_name(param, &["PathVariable"]) {
+    if world
+        .config
+        .ignores_annotation(&param.annotations.join(" "))
+        || param
+            .annotations
+            .iter()
+            .any(|name| world.config.ignores_annotation(name))
+    {
+        warn(
+            built,
+            format!(
+                "ignored parameter `{}` because a project rule ignores its annotation",
+                param.name
+            ),
+        );
+        return Ok(());
+    }
+    if let Some(name) = param_name(param, &["PathVariable", "PathParam"]) {
         parameters.push(Parameter {
             name,
             location: ParamIn::Path,
@@ -1248,7 +1433,7 @@ fn bind_param(
         });
         return Ok(());
     }
-    if let Some(name) = param_name(param, &["RequestHeader"]) {
+    if let Some(name) = param_name(param, &["RequestHeader", "HeaderParam"]) {
         parameters.push(Parameter {
             name,
             location: ParamIn::Header,
@@ -1314,14 +1499,20 @@ fn bind_param(
         body_content.clear();
         return Ok(());
     }
-    if param.annotations.iter().any(|name| name == "RequestParam") || is_simple(world, &param.ty) {
+    if param
+        .annotations
+        .iter()
+        .any(|name| name == "RequestParam" || name == "QueryParam")
+        || is_simple(world, &param.ty)
+    {
         let required = if param.attr.keys().any(|key| key.ends_with(".defaultValue")) {
             false
         } else {
             param.required_attr.unwrap_or(true)
         };
         parameters.push(Parameter {
-            name: param_name(param, &["RequestParam"]).unwrap_or_else(|| param.name.clone()),
+            name: param_name(param, &["RequestParam", "QueryParam"])
+                .unwrap_or_else(|| param.name.clone()),
             location: ParamIn::Query,
             required,
             description,
@@ -1640,6 +1831,9 @@ fn schema_named(
     );
     let mut next = BTreeMap::new();
     let params = world.types[index].params.clone();
+    if args.is_empty() && !params.is_empty() {
+        built.type_params.insert(key.clone(), params.clone());
+    }
     for (param, arg) in params.iter().zip(args.iter()) {
         next.insert(param.clone(), arg.clone());
     }
@@ -1717,6 +1911,15 @@ fn fields_of(
             {
                 continue;
             }
+            if field.required_conflict {
+                warn(
+                    built,
+                    format!(
+                        "`{}` is required by a constraint and @api.required is false; the schema stays required",
+                        field.name
+                    ),
+                );
+            }
             if side == Side::Read && field.access == FieldAccess::Write {
                 warn(
                     built,
@@ -1748,6 +1951,7 @@ fn fields_of(
                     ),
                 description: field.description,
                 schema,
+                example: field.example.clone(),
             });
         }
     } else {
@@ -1764,6 +1968,7 @@ fn fields_of(
                 required: false,
                 description: None,
                 schema: schema_for(world, built, &unwrap_response(&ret), bindings, side, stack),
+                example: None,
             });
         }
     }
@@ -2290,6 +2495,185 @@ fn ignored_properties(node: Node, source: &str) -> Vec<String> {
     Vec::new()
 }
 
+#[derive(Clone, Default)]
+struct JavaDoc {
+    summary: String,
+    body: String,
+    prose: String,
+    params: BTreeMap<String, String>,
+    returns: String,
+    throws: Vec<String>,
+    since: String,
+    see: Vec<String>,
+    deprecated: Option<String>,
+    api_name: String,
+    api_group: String,
+    api_ignore: bool,
+    api_example: String,
+    api_required: Option<bool>,
+    api_status: String,
+    api_order: Option<i32>,
+    api_description: String,
+    api_mock: String,
+}
+
+fn raw_doc(node: Node, source: &str) -> String {
+    let mut current = node.prev_sibling();
+    while let Some(sib) = current {
+        if sib.kind() == "block_comment" {
+            let text = node_text(sib, source);
+            if text.starts_with("/**") {
+                return text.to_owned();
+            }
+        }
+        if sib.is_named() && sib.kind() != "line_comment" && sib.kind() != "block_comment" {
+            break;
+        }
+        current = sib.prev_sibling();
+    }
+    String::new()
+}
+
+fn parse_javadoc(raw: &str) -> JavaDoc {
+    if raw.is_empty() {
+        return JavaDoc::default();
+    }
+    let body = raw.trim().trim_start_matches("/**").trim_end_matches("*/");
+    let mut prose = Vec::new();
+    let mut tag = String::new();
+    let mut text = String::new();
+    let mut tags = Vec::new();
+    let flush = |tag: &mut String, text: &mut String, tags: &mut Vec<(String, String)>| {
+        if !tag.is_empty() {
+            tags.push((tag.clone(), text.trim().to_owned()));
+            tag.clear();
+            text.clear();
+        }
+    };
+    for line in body.lines() {
+        let line = line.trim().trim_start_matches('*').trim();
+        if let Some(rest) = line.strip_prefix('@') {
+            flush(&mut tag, &mut text, &mut tags);
+            let mut parts = rest.splitn(2, char::is_whitespace);
+            tag = parts.next().unwrap_or("").to_owned();
+            text = parts.next().unwrap_or("").trim().to_owned();
+        } else if !tag.is_empty() {
+            if !line.is_empty() {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(line);
+            }
+        } else {
+            prose.push(line.to_owned());
+        }
+    }
+    flush(&mut tag, &mut text, &mut tags);
+    let prose = html_to_text(&prose.join("\n")).trim().to_owned();
+    let (summary, body) = split_summary(&prose);
+    let mut docs = JavaDoc {
+        summary,
+        body,
+        prose: prose.clone(),
+        ..JavaDoc::default()
+    };
+    for (name, value) in tags {
+        let value = html_to_text(&value);
+        match name.as_str() {
+            "param" => {
+                let mut parts = value.splitn(2, char::is_whitespace);
+                let param = parts.next().unwrap_or("").trim();
+                let note = parts.next().unwrap_or("").trim();
+                if !param.is_empty() {
+                    docs.params.insert(param.to_owned(), note.to_owned());
+                }
+            }
+            "return" => docs.returns = value,
+            "throws" | "exception" => docs.throws.push(value),
+            "since" => docs.since = value,
+            "see" | "link" => docs.see.push(value),
+            "deprecated" => docs.deprecated = Some(value),
+            "api.name" => docs.api_name = value,
+            "api.group" => docs.api_group = value,
+            "api.ignore" => docs.api_ignore = true,
+            "api.example" => docs.api_example = value,
+            "api.required" => {
+                docs.api_required = Some(!matches!(value.as_str(), "false" | "no" | "0"));
+            }
+            "api.status" => docs.api_status = value,
+            "api.order" => docs.api_order = value.parse().ok(),
+            "api.description" => docs.api_description = value,
+            "api.mock" => docs.api_mock = value,
+            _ => {}
+        }
+    }
+    docs
+}
+
+fn split_summary(text: &str) -> (String, String) {
+    let text = text.trim();
+    if text.is_empty() {
+        return (String::new(), String::new());
+    }
+    let paragraph = text.split("\n\n").next().unwrap_or(text).trim();
+    let mut end = paragraph.len();
+    for (index, ch) in paragraph.char_indices() {
+        if ch == '。' {
+            end = index;
+            break;
+        }
+        if ch == '.' {
+            let rest = &paragraph[index + ch.len_utf8()..];
+            if rest.is_empty() || rest.starts_with([' ', '\n']) {
+                end = index;
+                break;
+            }
+        }
+    }
+    let summary = paragraph[..end]
+        .trim()
+        .trim_end_matches(['.', '。'])
+        .to_owned();
+    let body = text[end..]
+        .trim()
+        .trim_start_matches(['.', '。'])
+        .trim()
+        .to_owned();
+    (summary, body)
+}
+
+fn html_to_text(text: &str) -> String {
+    let text = text
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<p>", "\n")
+        .replace("</p>", "\n")
+        .replace("<li>", "\n- ")
+        .replace("</li>", "")
+        .replace("<code>", "`")
+        .replace("</code>", "`")
+        .replace("<pre>", "\n```\n")
+        .replace("</pre>", "\n```\n");
+    let mut out = String::new();
+    let mut tag = false;
+    for ch in text.chars() {
+        if ch == '<' {
+            tag = true;
+        } else if ch == '>' && tag {
+            tag = false;
+        } else if !tag {
+            out.push(ch);
+        }
+    }
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .trim()
+        .to_owned()
+}
+
 fn doc_text(node: Node, source: &str) -> String {
     let mut current = node.prev_sibling();
     while let Some(sib) = current {
@@ -2554,12 +2938,14 @@ fn framework_stand_in(
                         "stand-in; the Spring Data source was not in the project".into(),
                     ),
                     schema: content,
+                    example: None,
                 },
                 Field {
                     name: "totalElements".into(),
                     required: false,
                     description: None,
                     schema: Schema::inline(SchemaBody::Integer),
+                    example: None,
                 },
             ],
         }));
@@ -2711,6 +3097,7 @@ fn push_part(body: &mut Option<Schema>, content: &mut String, name: &str, schema
         required: true,
         description: None,
         schema,
+        example: None,
     };
     if let Some(Schema::Inline(inline)) = body
         && let SchemaBody::Object { fields } = &mut inline.body
@@ -2726,7 +3113,15 @@ fn push_part(body: &mut Option<Schema>, content: &mut String, name: &str, schema
 fn media_list(node: Node, source: &str, key: &str) -> Vec<String> {
     let mut values = Vec::new();
     for annotation in annotations(node) {
-        for value in ann_strings(&annotation, source, key) {
+        let simple = annotation_name(annotation, source);
+        let jakarta = (key == "produces" && simple == "Produces")
+            || (key == "consumes" && simple == "Consumes");
+        let taken = if jakarta {
+            ann_strings(&annotation, source, "value")
+        } else {
+            ann_strings(&annotation, source, key)
+        };
+        for value in taken {
             if !values.contains(&value) {
                 values.push(value);
             }

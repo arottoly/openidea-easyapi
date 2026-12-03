@@ -1,0 +1,23 @@
+# 变更记录
+
+## 0.3.0
+
+- 上下文菜单按光标区分映射方法、控制器和数据类。SDK 只有一层子菜单，命令标题代替嵌套分组。
+- Export Profile 按模块、包名、路径和方法匹配，相同优先级不会按文件顺序静默选择。旧的 `.easy-api.yaml` 仍然有效。显式写出的默认值不再被设置页覆盖。
+- 上传策略映射到 Apifox 和 YApi 真实的导入参数。没有逐条计数时不编造新增、更新或跳过。远程链接只保存平台返回的 URL。
+- Javadoc 与 `@api.*` 标签进入文档。`@throws` 不映射为 HTTP 状态。
+- JSON 示例统一为 default、example、random、minimal。Fields to 支持 TypeScript、YAML、Markdown 表和通用 XML。
+- 可复制路径、完整地址、签名、包装器内的响应数据和 Markdown，并可生成 `.http` 文件。
+- Inspect API 给诊断分级。ERROR 阻止上传。
+- 声明式 EasyYapi 属性可预览迁移。Groovy 和过滤器不执行。
+- Postman Collection v2.1、`@FeignClient` 出站标记，以及 JAX-RS 的路径和参数注解。
+
+## 0.2.1
+
+- 泛型继承、控制器和接口映射、Record 校验、请求与响应的 Jackson 读写差异。
+- multipart、下载、SSE 和 `byte[]`。读不到的类型保持 unresolved。
+- YApi `errcode` 和 Apifox 错误体使上传失败。
+
+## 0.2.0
+
+- 解析 Spring MVC 类型，并复制、预览、导出或上传接口。

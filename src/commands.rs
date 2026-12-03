@@ -2,19 +2,21 @@
 
 use crate::config::{self, Config};
 use crate::export::{
-    call_target, curl, http_request, json_schema, markdown, openapi_json, openapi_yaml,
-    rendered_example, request_schema, sample_text_of,
+    call_target, curl, http_request, json_schema, markdown, markdown_table, openapi_json,
+    openapi_yaml, postman_collection, rendered_example, request_schema, sample_text_of, typescript,
+    xml_example, yaml_example,
 };
 use crate::integrations::{upload_apifox, upload_yapi};
 use crate::java::analyze;
 use crate::model::{ApiFile, Operation};
 use openidea_plugin::{
-    ContentTab, Error, HttpRequest, Invocation, Location, NotificationLevel, PickItem, Position,
-    Range, endpoints::Endpoint, host,
+    ContentTab, ContextValue, Error, HttpRequest, Invocation, Location, NotificationLevel,
+    PickItem, Position, Range, endpoints::Endpoint, host,
 };
 
 pub fn run(id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
-    match id {
+    refresh_target(ctx);
+    let result = match id {
         "copy-api-url" => copy_urls(ctx),
         "copy-curl" => copy_curl(ctx),
         "copy-request-json" => copy_schema(ctx, true),
@@ -37,11 +39,63 @@ pub fn run(id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<Stri
             openapi_yaml,
         ),
         "export-markdown" => export_doc(ctx, "easy-api/api.md", "api.md", "markdown", markdown),
+        "export-postman" => export_doc(
+            ctx,
+            "easy-api/collection.json",
+            "collection.json",
+            "json",
+            postman_collection,
+        ),
         "call-api" => call_api(ctx),
         "upload-apifox" => upload(ctx, true),
         "upload-yapi" => upload(ctx, false),
+        "upload-default" => upload_default(ctx),
+        "repeat-last" => repeat_last(ctx),
+        "copy-api-path" => copy_rendered(ctx, Render::Path),
+        "copy-full-url" => copy_rendered(ctx, Render::FullUrl),
+        "copy-signature" => copy_rendered(ctx, Render::Signature),
+        "copy-response-data" => copy_rendered(ctx, Render::ResponseData),
+        "copy-api-markdown" => copy_rendered(ctx, Render::Markdown),
+        "generate-http" => http_file(ctx),
+        "fields-json" => copy_focus(ctx, false),
+        "fields-schema" => copy_focus(ctx, true),
+        "fields-typescript" => fields_to(ctx, FieldFormat::TypeScript),
+        "fields-yaml" => fields_to(ctx, FieldFormat::Yaml),
+        "fields-markdown" => fields_to(ctx, FieldFormat::Markdown),
+        "fields-xml" => fields_to(ctx, FieldFormat::Xml),
+        "preview-schema" => fields_to(ctx, FieldFormat::Preview),
+        "inspect-api" => inspect(ctx),
+        "open-apifox" => open_remote(ctx),
+        "open-yapi" => open_remote(ctx),
+        "migrate-easyyapi" => migrate_easyyapi(ctx),
         other => Err(Error::NotFound(format!("command {other}"))),
+    };
+    if result.is_ok() && id != "repeat-last" {
+        let _ = host::storage::set("easyapi.last", id);
     }
+    result
+}
+
+fn refresh_target(ctx: &Invocation) {
+    let Some(editor) = ctx.editor() else {
+        return;
+    };
+    if editor.language() != "java" {
+        let _ = host::set_context("target", ContextValue::Text("file".into()));
+        return;
+    }
+    let Ok(document) = editor.document() else {
+        return;
+    };
+    let Ok(selections) = editor.selections() else {
+        return;
+    };
+    let (line, column) = selections
+        .first()
+        .map(|range| (range.start.line, range.start.character))
+        .unwrap_or((0, 0));
+    let target = crate::java::classify(&document.text, line, column);
+    let _ = host::set_context("target", ContextValue::Text(target.into()));
 }
 
 pub fn endpoints(ctx: &Invocation) -> Result<Vec<Endpoint>, Error> {
@@ -355,9 +409,44 @@ fn call_api(ctx: &Invocation) -> Result<Option<String>, Error> {
     Ok(Some(http))
 }
 
+fn http_file(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let config = load_config(ctx);
+    let Some(operation) = one(&api, false)? else {
+        return Ok(None);
+    };
+    let http = http_request(operation, &api, &config.headers);
+    if http.contains("Bearer ")
+        && http.lines().any(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("bearer ") && !lower.contains("{{") && lower.contains("ey")
+        })
+    {
+        return Err("Refusing to write a real-looking token into an HTTP file.".into());
+    }
+    host::open_content_tab(&ContentTab {
+        key: format!("easyapi-http-{}", operation.id),
+        title: operation.summary.clone(),
+        file_name: Some(format!("{}.http", operation.method_name)),
+        language: Some("http".into()),
+        content: http.clone(),
+        read_only: false,
+        actions: Vec::new(),
+    })?;
+    Ok(Some(http))
+}
+
 fn upload(ctx: &Invocation, apifox: bool) -> Result<Option<String>, Error> {
     let mut api = parse_selection(ctx)?;
     let config = load_config(ctx);
+    if !config.profiles.is_empty() {
+        return upload_grouped(
+            ctx,
+            api,
+            &config,
+            if apifox { Some("apifox") } else { Some("yapi") },
+        );
+    }
     api.operations = choose(&api.operations, true)?;
     if api.operations.is_empty() {
         return Ok(None);
@@ -483,6 +572,9 @@ fn merge(combined: Option<ApiFile>, extra: ApiFile) -> ApiFile {
     for (name, schema) in extra.schemas {
         combined.schemas.entry(name).or_insert(schema);
     }
+    for (name, params) in extra.type_params {
+        combined.type_params.entry(name).or_insert(params);
+    }
     for warning in extra.warnings {
         if !combined.warnings.contains(&warning) {
             combined.warnings.push(warning);
@@ -565,7 +657,7 @@ fn deliver_copy(title: &str, copied: &str, warnings: &[String]) -> Result<(), Er
     Ok(())
 }
 
-fn load_config(ctx: &Invocation) -> Config {
+pub(crate) fn load_config(ctx: &Invocation) -> Config {
     let mut config = Config::default();
     if let Some(project) = ctx.project()
         && let Ok(root) = project.root()
@@ -574,25 +666,25 @@ fn load_config(ctx: &Invocation) -> Config {
     {
         config = parsed;
     }
-    if config.server == "http://localhost:8080"
+    if !config.server_set
         && let Some(value) = host::setting_string("serverBaseUrl")
         && !value.is_empty()
     {
         config.server = value;
     }
-    if config.title == "API"
+    if !config.title_set
         && let Some(value) = host::setting_string("docTitle")
         && !value.is_empty()
     {
         config.title = value;
     }
-    if config.apifox_project_id.is_empty()
+    if !config.apifox_project_set
         && let Some(value) = host::setting_string("apifoxProjectId")
         && !value.is_empty()
     {
         config.apifox_project_id = value;
     }
-    if config.yapi_server.is_empty()
+    if !config.yapi_server_set
         && let Some(value) = host::setting_string("yapiServer")
         && !value.is_empty()
     {
@@ -617,6 +709,367 @@ fn load_types(ctx: &Invocation, simple: &str) -> Vec<(String, String)> {
 
 fn is_generated(path: &str) -> bool {
     path.contains("/target/") || path.contains("/build/")
+}
+
+enum Render {
+    Path,
+    FullUrl,
+    Signature,
+    ResponseData,
+    Markdown,
+}
+
+enum FieldFormat {
+    TypeScript,
+    Yaml,
+    Markdown,
+    Xml,
+    Preview,
+}
+
+fn copy_rendered(ctx: &Invocation, kind: Render) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let config = load_config(ctx);
+    let Some(operation) = one(&api, false)? else {
+        return Ok(None);
+    };
+    let text = match kind {
+        Render::Path => crate::present::api_paths(operation),
+        Render::FullUrl => crate::present::full_url(operation, &config),
+        Render::Signature => crate::present::signature(operation),
+        Render::ResponseData => crate::present::response_data(operation, &api, &config.wrappers)?,
+        Render::Markdown => markdown(&ApiFile {
+            operations: vec![operation.clone()],
+            ..api.clone()
+        }),
+    };
+    deliver_copy("EasyApi", &text, &api.warnings)?;
+    Ok(Some(text))
+}
+
+fn fields_to(ctx: &Invocation, format: FieldFormat) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let config = load_config(ctx);
+    let Some(schema) = api.focus_schema.clone().or(api.focus_response.clone()) else {
+        return Err("The caret is not inside a class, record, or interface with fields.".into());
+    };
+    let root = schema_name(&schema);
+    let text = match format {
+        FieldFormat::TypeScript => typescript(&schema, &api, &config),
+        FieldFormat::Yaml => yaml_example(&schema, &api),
+        FieldFormat::Markdown => markdown_table(&schema, &api),
+        FieldFormat::Xml => xml_example(&schema, &api, &root),
+        FieldFormat::Preview => {
+            let mut out = typescript(&schema, &api, &config);
+            out.push('\n');
+            out.push_str(&markdown_table(&schema, &api));
+            out
+        }
+    };
+    if matches!(format, FieldFormat::Preview) {
+        host::open_content_tab(&ContentTab {
+            key: "easyapi-schema".into(),
+            title: "Schema preview".into(),
+            file_name: Some("schema.md".into()),
+            language: Some("markdown".into()),
+            content: text.clone(),
+            read_only: true,
+            actions: Vec::new(),
+        })?;
+    } else {
+        deliver_copy("EasyApi", &text, &api.warnings)?;
+    }
+    Ok(Some(text))
+}
+
+fn schema_name(schema: &crate::model::Schema) -> String {
+    match schema {
+        crate::model::Schema::Ref(name) => name.clone(),
+        crate::model::Schema::Inline(_) => "object".into(),
+    }
+}
+
+fn inspect(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let text = crate::present::inspect(&api);
+    host::open_content_tab(&ContentTab {
+        key: "easyapi-inspect".into(),
+        title: crate::i18n::text("Inspect API", "检查接口"),
+        file_name: Some("inspect.md".into()),
+        language: Some("markdown".into()),
+        content: text.clone(),
+        read_only: true,
+        actions: Vec::new(),
+    })?;
+    Ok(Some(text))
+}
+
+fn open_remote(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let Some(operation) = one(&api, false)? else {
+        return Ok(None);
+    };
+    let verb = operation
+        .http_methods
+        .first()
+        .map(crate::model::HttpMethod::as_str)
+        .unwrap_or("GET");
+    let Some(path) = operation.paths.first() else {
+        return Err("This API has no path to open.".into());
+    };
+    let key = format!("easyapi.link:{verb} {path}");
+    let Some(url) = host::storage::get(&key)? else {
+        return Err("Upload this API first. EasyApi only opens a URL the platform returned; it does not guess one.".into());
+    };
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("The saved remote link is not an http(s) URL.".into());
+    }
+    host::open_url(&url)?;
+    Ok(Some(url))
+}
+
+fn repeat_last(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let Some(id) = host::storage::get("easyapi.last")? else {
+        return Err("There is no previous EasyApi action to repeat.".into());
+    };
+    if id == "repeat-last" {
+        return Err("There is no previous EasyApi action to repeat.".into());
+    }
+    run(&id, ctx, None)
+}
+
+fn upload_default(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let api = parse_selection(ctx)?;
+    let config = load_config(ctx);
+    if config.profiles.is_empty() {
+        if !config.apifox_project_id.is_empty() && config.yapi_server.is_empty() {
+            return upload(ctx, true);
+        }
+        if config.apifox_project_id.is_empty() && !config.yapi_server.is_empty() {
+            return upload(ctx, false);
+        }
+        let Some(choice) = host::pick(
+            "Upload to",
+            &[
+                PickItem::new("apifox", "Apifox"),
+                PickItem::new("yapi", "YApi"),
+            ],
+        )?
+        else {
+            return Ok(None);
+        };
+        return upload(ctx, choice == "apifox");
+    }
+    upload_grouped(ctx, api, &config, None)
+}
+
+fn upload_grouped(
+    ctx: &Invocation,
+    mut api: ApiFile,
+    config: &crate::config::Config,
+    platform: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let _ = ctx;
+    if crate::present::blocks_upload(&api) {
+        return Err(
+            "Upload is blocked because a parsed endpoint has an error. Run Inspect API. A path that failed to parse is not uploaded by ignoring the warning."
+                .into(),
+        );
+    }
+    let skipped = api
+        .operations
+        .iter()
+        .filter(|operation| operation.outbound)
+        .count();
+    api.operations.retain(|operation| !operation.outbound);
+    if api.operations.is_empty() {
+        return Err(
+            "Feign clients are outbound and are not uploaded with server controllers.".into(),
+        );
+    }
+    let mut groups: Vec<(crate::config::Profile, Vec<Operation>)> = Vec::new();
+    let mut unmatched = Vec::new();
+    for operation in api.operations.clone() {
+        let methods = operation
+            .http_methods
+            .iter()
+            .map(crate::model::HttpMethod::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let key = crate::config::EndpointKey {
+            package_name: &operation.package_name,
+            module_name: &operation.module_name,
+            paths: &operation.paths,
+            methods: &methods,
+        };
+        match crate::config::route(config, key, platform) {
+            crate::config::Route::One(profile) | crate::config::Route::Fallback(Some(profile)) => {
+                if let Some((_, bucket)) =
+                    groups.iter_mut().find(|(saved, _)| saved.id == profile.id)
+                {
+                    bucket.push(operation);
+                } else {
+                    groups.push((profile, vec![operation]));
+                }
+            }
+            crate::config::Route::Choose(profiles) => {
+                let labels = profiles
+                    .iter()
+                    .map(|profile| format!("{} ({})", profile.name, profile.platform))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                unmatched.push(format!(
+                    "{} matches more than one profile: {labels}",
+                    operation.urls.join(", ")
+                ));
+            }
+            crate::config::Route::Fallback(None) => {
+                unmatched.push(format!(
+                    "{} has no matching profile",
+                    operation.urls.join(", ")
+                ));
+            }
+        }
+    }
+    if !unmatched.is_empty() {
+        return Err(unmatched.join("\n").into());
+    }
+    let mut plan = String::new();
+    for (profile, operations) in &groups {
+        plan.push_str(&format!(
+            "{} → {}\n  {} API{}\n\n",
+            profile.name,
+            profile.platform,
+            operations.len(),
+            if operations.len() == 1 { "" } else { "s" }
+        ));
+        for operation in operations {
+            let directory = crate::present::category_of(
+                &operation.package_name,
+                &operation.class_name,
+                operation.paths.first().map(String::as_str).unwrap_or(""),
+                &operation.module_name,
+                profile,
+            );
+            plan.push_str(&format!(
+                "  {}  {}\n",
+                operation.urls.first().map(String::as_str).unwrap_or(""),
+                directory
+            ));
+        }
+        plan.push('\n');
+    }
+    if skipped > 0 {
+        plan.push_str(&format!(
+            "{skipped} Feign client method(s) were left out.\n"
+        ));
+    }
+    plan.push_str("Tags are sent as written. A slash is not a promise that the platform stores nested folders.\n");
+    if !host::confirm("EasyApi upload", &plan)? {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    for (profile, operations) in groups {
+        let mut batch = api.clone();
+        batch.operations = operations;
+        for operation in &mut batch.operations {
+            if !profile.category_strategy.is_empty() {
+                let directory = crate::present::category_of(
+                    &operation.package_name,
+                    &operation.class_name,
+                    operation.paths.first().map(String::as_str).unwrap_or(""),
+                    &operation.module_name,
+                    &profile,
+                );
+                if !directory.is_empty() {
+                    operation.tags = vec![directory];
+                }
+            }
+        }
+        let secret = if profile.token_ref.is_empty() {
+            if profile.platform.eq_ignore_ascii_case("apifox") {
+                "apifox-token"
+            } else {
+                "yapi-token"
+            }
+        } else {
+            profile.token_ref.as_str()
+        };
+        let message = if profile.platform.eq_ignore_ascii_case("apifox") {
+            let project = if profile.project_id.is_empty() {
+                config.apifox_project_id.as_str()
+            } else {
+                profile.project_id.as_str()
+            };
+            crate::integrations::upload_apifox_with(&batch, project, &profile.strategy, secret)?
+        } else {
+            let server = if profile.server.is_empty() {
+                config.yapi_server.as_str()
+            } else {
+                profile.server.as_str()
+            };
+            crate::integrations::upload_yapi_with(&batch, server, &profile.strategy, secret)?
+        };
+        if message.is_empty() {
+            return Ok(None);
+        }
+        lines.push(format!(
+            "{} / {}\n{message}",
+            profile.platform, profile.name
+        ));
+    }
+    let message = lines.join("\n\n");
+    host::notify(NotificationLevel::Info, "EasyApi", &message);
+    Ok(Some(message))
+}
+
+fn migrate_easyyapi(ctx: &Invocation) -> Result<Option<String>, Error> {
+    let Some(project) = ctx.project() else {
+        return Err("Open a project first.".into());
+    };
+    let root = project.root()?;
+    let source = project
+        .read_file(&format!("{root}/.easy.api.config"))
+        .map_err(|_| "No .easy.api.config was found in the project root.".to_owned())?;
+    let migration = crate::migrate::migrate_properties(&source);
+    let preview = format!(
+        "{}\n\n{}",
+        crate::migrate::report(&migration),
+        migration.yaml
+    );
+    host::open_content_tab(&ContentTab {
+        key: "easyapi-migrate".into(),
+        title: "EasyYapi migration".into(),
+        file_name: Some("migrated.easy-api.yaml".into()),
+        language: Some("yaml".into()),
+        content: preview.clone(),
+        read_only: true,
+        actions: Vec::new(),
+    })?;
+    if !host::confirm(
+        "Save the converted EasyApi config?",
+        "The original .easy.api.config is not modified. A new file is written only if .easy-api.yaml does not already exist.",
+    )? {
+        return Ok(Some(preview));
+    }
+    let destination = format!("{root}/.easy-api.yaml");
+    if project.read_file(&destination).is_ok() {
+        let sibling = format!("{root}/easy-api/migrated.easy-api.yaml");
+        project.write_file(&sibling, &migration.yaml)?;
+        return Ok(Some(format!(
+            "Converted: {}\nPartial: {}\nUnsupported: {}\n\n.easy-api.yaml already exists, so the result was written to {sibling}.",
+            migration.converted,
+            migration.partial,
+            migration.unsupported.len()
+        )));
+    }
+    project.write_file(&destination, &migration.yaml)?;
+    Ok(Some(format!(
+        "Converted: {}\nPartial: {}\nUnsupported: {}\n\nWrote {destination}.",
+        migration.converted,
+        migration.partial,
+        migration.unsupported.len()
+    )))
 }
 
 #[cfg(test)]

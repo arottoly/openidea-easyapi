@@ -17,13 +17,15 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 
 | 模块 | 职责 |
 | --- | --- |
-| `commands` | 菜单命令、批量选择、文件读写、HTTP Client 索引 |
-| `java` | Tree-sitter 语法、光标、类型和 schema |
-| `spring` | 类路径和方法路径的拼接、动词交集 |
-| `model` | 各渠道共用的 `ApiFile` |
-| `export` | OpenAPI JSON/YAML、JSON 示例、Markdown、cURL、`.http` |
-| `integrations` | Apifox 与 YApi |
-| `config` | `.easy-api.yaml` 的受限子集 |
+| `commands` | 菜单命令、批量选择、配置组上传、文件读写、HTTP Client 索引 |
+| `java` | Tree-sitter 语法、光标上下文、类型和 schema |
+| `spring` | 类路径和方法路径的拼接、动词交集，以及 JAX-RS 动词 |
+| `model` | 各渠道共用的 `ApiFile` 和示例生成 |
+| `export` | OpenAPI、JSON、Markdown、cURL、`.http`、TypeScript、Postman、YAML、XML |
+| `integrations` | Apifox 与 YApi。令牌只走已声明的密钥名 |
+| `config` | `.easy-api.yaml`，含 profiles 和 rules。缺键和显式空值不是一回事 |
+| `present` | 路径、完整地址、签名、包装器解包、目录名、诊断等级 |
+| `migrate` | EasyYapi 的声明式属性。不执行 Groovy |
 
 所有渠道消费同一次 `java::analyze` 结果。按需读取点名的类型，不要启动时扫整个工程。
 

@@ -1,0 +1,120 @@
+//! Postman Collection v2.1 from the shared API model.
+//!
+//! Tokens are environment placeholders. This file never contains a credential.
+
+use serde_json::{Map, Value, json};
+
+use crate::export::text::json_example;
+use crate::model::{ApiFile, HttpMethod, Operation, ParamIn};
+
+const SCHEMA: &str = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
+
+pub fn postman_collection(api: &ApiFile) -> String {
+    serde_json::to_string_pretty(&collection(api)).unwrap_or_else(|_| "{}".into())
+}
+
+pub fn collection(api: &ApiFile) -> Value {
+    let mut groups: BTreeGroup = BTreeGroup::new();
+    for operation in &api.operations {
+        if operation.outbound {
+            continue;
+        }
+        let folder = operation
+            .tags
+            .first()
+            .cloned()
+            .unwrap_or_else(|| operation.class_name.clone());
+        groups
+            .entry(folder)
+            .or_default()
+            .push(request_item(operation, api));
+    }
+    let item = groups
+        .into_iter()
+        .map(|(name, item)| json!({"name": name, "item": item}))
+        .collect::<Vec<_>>();
+    json!({
+        "info": {
+            "name": api.title,
+            "schema": SCHEMA,
+        },
+        "item": item,
+        "variable": [
+            {"key": "baseUrl", "value": api.server},
+            {"key": "token", "value": ""}
+        ]
+    })
+}
+
+fn request_item(operation: &Operation, api: &ApiFile) -> Value {
+    let verb = operation
+        .http_methods
+        .first()
+        .copied()
+        .unwrap_or(HttpMethod::Get);
+    let path = operation.paths.first().map(String::as_str).unwrap_or("/");
+    let mut headers = Vec::new();
+    if operation.authenticated {
+        headers.push(json!({"key": "Authorization", "value": "Bearer {{token}}"}));
+    }
+    headers.push(json!({"key": "Accept", "value": "application/json"}));
+    for parameter in &operation.parameters {
+        if parameter.location == ParamIn::Header {
+            headers.push(json!({
+                "key": parameter.name,
+                "value": "",
+                "description": parameter.description,
+            }));
+        }
+    }
+    let mut query = Vec::new();
+    for parameter in &operation.parameters {
+        if parameter.location == ParamIn::Query {
+            query.push(json!({
+                "key": parameter.name,
+                "value": "",
+                "description": parameter.description,
+            }));
+        }
+    }
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let mut url = Map::new();
+    url.insert("raw".into(), json!(format!("{{{{baseUrl}}}}{path}")));
+    url.insert("host".into(), json!(["{{baseUrl}}"]));
+    url.insert(
+        "path".into(),
+        Value::Array(segments.into_iter().map(|segment| json!(segment)).collect()),
+    );
+    if !query.is_empty() {
+        url.insert("query".into(), Value::Array(query));
+    }
+    let mut request = Map::new();
+    request.insert("method".into(), json!(verb.as_str()));
+    request.insert("header".into(), Value::Array(headers));
+    request.insert("url".into(), Value::Object(url));
+    if let Some(body) = &operation.body {
+        let raw = json_example(body, api);
+        let mode = if operation.body_content.contains("form") {
+            "urlencoded"
+        } else {
+            "raw"
+        };
+        request.insert(
+            "body".into(),
+            json!({
+                "mode": mode,
+                "raw": raw,
+                "options": {"raw": {"language": "json"}}
+            }),
+        );
+    }
+    json!({
+        "name": if operation.summary.is_empty() { operation.method_name.clone() } else { operation.summary.clone() },
+        "request": Value::Object(request),
+    })
+}
+
+type BTreeGroup = std::collections::BTreeMap<String, Vec<Value>>;

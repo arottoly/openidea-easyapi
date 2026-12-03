@@ -14,61 +14,163 @@ use crate::model::ApiFile;
 const APIFOX_VERSION: &str = "2024-03-28";
 
 pub fn upload_apifox(api: &ApiFile, project_id: &str, overwrite: &str) -> Result<String, Error> {
+    upload_apifox_with(api, project_id, overwrite, "apifox-token")
+}
+
+pub fn upload_apifox_with(
+    api: &ApiFile,
+    project_id: &str,
+    overwrite: &str,
+    secret_name: &str,
+) -> Result<String, Error> {
     if project_id.is_empty() {
         return Err(
             "Set apifox.projectId in .easy-api.yaml or the apifoxProjectId setting.".into(),
         );
     }
-    if !host::secret_is_set("apifox-token") {
+    require_secret(secret_name)?;
+    if !host::secret_is_set(secret_name) {
         let Some(token) = host::input("Apifox access token", None)? else {
             return Ok(String::new());
         };
         if token.is_empty() {
             return Err("Apifox access token is empty.".into());
         }
-        host::secret_set("apifox-token", &token)?;
+        host::secret_set(secret_name, &token)?;
     }
+    let document = crate::export::openapi_json(api);
+    let behavior = apifox_behavior(overwrite);
     let body = serde_json::json!({
-        "input": crate::export::openapi_json(api),
+        "input": document,
         "options": {
-            "endpointOverwriteBehavior": overwrite,
-            "schemaOverwriteBehavior": overwrite,
+            "endpointOverwriteBehavior": behavior,
+            "schemaOverwriteBehavior": behavior,
         }
     });
-    let response = host::fetch(
-        &HttpRequest::post(
-            &format!("https://api.apifox.com/v1/projects/{project_id}/import-openapi"),
-            body.to_string(),
-        )
-        .header("Content-Type", "application/json")
-        .header("X-Apifox-Api-Version", APIFOX_VERSION)
-        .header("Authorization", "Bearer {{secret:apifox-token}}"),
-    )?;
-    interpret_upload("Apifox", response.status, &response.text()).map_err(Error::from)
+    let request = HttpRequest::post(
+        &format!("https://api.apifox.com/v1/projects/{project_id}/import-openapi"),
+        body.to_string(),
+    )
+    .header("Content-Type", "application/json")
+    .header("X-Apifox-Api-Version", APIFOX_VERSION)
+    .header(
+        "Authorization",
+        &format!("Bearer {{{{secret:{secret_name}}}}}"),
+    );
+    let response = fetch_once(&request, behavior != "KEEP_EXISTING")?;
+    let mut message = interpret_upload("Apifox", response.status, &response.text())?;
+    if behavior == "KEEP_EXISTING" {
+        message.push_str(" Apifox KEEP_EXISTING leaves existing endpoints in place. The response does not list which endpoints were skipped.");
+    }
+    if let Some(counters) = crate::present::upload_counters(&response.text()) {
+        message.push(' ');
+        message.push_str(&counters);
+    }
+    remember_link(api, &response.text(), &body.to_string());
+    Ok(message)
 }
 
 pub fn upload_yapi(api: &ApiFile, server: &str, merge: &str) -> Result<String, Error> {
+    upload_yapi_with(api, server, merge, "yapi-token")
+}
+
+pub fn upload_yapi_with(
+    api: &ApiFile,
+    server: &str,
+    merge: &str,
+    secret_name: &str,
+) -> Result<String, Error> {
     if server.is_empty() {
         return Err("Set yapi.server in .easy-api.yaml or the yapiServer setting.".into());
     }
+    require_secret(secret_name)?;
     let Some(token) = host::input("YApi project token", None)? else {
         return Ok(String::new());
     };
     if token.is_empty() {
         return Err("YApi project token is empty.".into());
     }
-    host::secret_set("yapi-token", &token)?;
+    host::secret_set(secret_name, &token)?;
+    let merge = yapi_merge_value(merge);
+    let document = crate::export::openapi_json(api);
     let form = form_encode(&[
         ("type", "swagger"),
         ("merge", merge),
         ("token", &token),
-        ("json", &crate::export::openapi_json(api)),
+        ("json", &document),
     ]);
     let url = format!("{}/api/open/import_data", server.trim_end_matches('/'));
-    let response = host::fetch(
+    let response = fetch_once(
         &HttpRequest::post(&url, form).header("Content-Type", "application/x-www-form-urlencoded"),
+        merge != "normal",
     )?;
-    interpret_upload("YApi", response.status, &response.text()).map_err(Error::from)
+    let mut message = interpret_upload("YApi", response.status, &response.text())?;
+    if merge == "normal" {
+        message.push_str(" YApi merge=normal does not import endpoints that already exist. The response is for the whole batch.");
+    }
+    if let Some(counters) = crate::present::upload_counters(&response.text()) {
+        message.push(' ');
+        message.push_str(&counters);
+    } else {
+        message.push_str(" YApi did not return per-endpoint counts.");
+    }
+    remember_link(api, &response.text(), &document);
+    Ok(message)
+}
+
+fn fetch_once(request: &HttpRequest, retry: bool) -> Result<openidea_plugin::HttpResponse, Error> {
+    let response = host::fetch(request)?;
+    if retry && matches!(response.status, 429 | 502 | 503 | 504) {
+        return host::fetch(request);
+    }
+    Ok(response)
+}
+
+fn require_secret(name: &str) -> Result<(), Error> {
+    if crate::config::declared_secret(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "token-ref `{name}` is not a declared secret. Declared names: {}.",
+            crate::config::DECLARED_SECRETS.join(", ")
+        )
+        .into())
+    }
+}
+
+pub fn apifox_behavior(strategy: &str) -> &str {
+    match strategy {
+        "overwrite" | "OVERWRITE_EXISTING" => "OVERWRITE_EXISTING",
+        "create-only" | "KEEP_EXISTING" => "KEEP_EXISTING",
+        "smart-merge" | "AUTO_MERGE" | "" => "AUTO_MERGE",
+        other => other,
+    }
+}
+
+pub fn yapi_merge_value(strategy: &str) -> &str {
+    match strategy {
+        "overwrite" | "merge" => "merge",
+        "create-only" | "normal" => "normal",
+        "smart-merge" | "good" | "" => "good",
+        other => other,
+    }
+}
+
+fn remember_link(api: &ApiFile, body: &str, request_body: &str) {
+    let Some(url) = crate::present::find_returned_url(body, request_body) else {
+        return;
+    };
+    for operation in &api.operations {
+        let verb = operation
+            .http_methods
+            .first()
+            .map(crate::model::HttpMethod::as_str)
+            .unwrap_or("GET");
+        let Some(path) = operation.paths.first() else {
+            continue;
+        };
+        let _ = host::storage::set(&format!("easyapi.link:{verb} {path}"), &url);
+    }
 }
 
 /// HTTP 2xx is not enough. YApi reports failure as `errcode` in a 200 body.

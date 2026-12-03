@@ -1,16 +1,16 @@
 # EasyApi, built against OpenIDEA 0.1.56 (plugin API 1.19).
 id = "easyapi"
 name = "EasyApi"
-version = "0.2.1"
-description = "Parses the Spring MVC method at the caret and copies, previews, exports, or uploads that API."
+version = "0.3.0"
+description = "Parses the Java method at the caret and copies, previews, exports, or uploads that API."
 authors = ["EasyApi contributors"]
 license = "Apache-2.0"
-change-notes = "0.2.1 — Generic inheritance, controller and interface mappings, records, multipart, downloads, SSE, Jackson read/write fields, and diagnostics. Unresolved types stay unresolved. YApi errcode and Apifox error bodies fail the upload."
+change-notes = "0.3.0 — Export profiles, upload strategies, Javadoc tags, example modes, Fields to TypeScript/YAML/Markdown/XML, copy path/URL/signature, inspect, Postman, Feign, and JAX-RS. Context menus are one level, which is what the SDK allows."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.19"
 wasm = "dist/plugin.wasm"
-activation = ["on-command:*"]
+activation = ["on-command:*", "on-language:java"]
 
 [capabilities]
 required = [
@@ -19,6 +19,8 @@ required = [
   "project.read",
   "project.write",
   "secrets",
+  "storage",
+  "events",
   "net:localhost",
   "net:127.0.0.1",
   "net:api.apifox.com",
@@ -30,11 +32,13 @@ required = [
 ]
 
 [capabilities.reasons]
-"editor.read" = "Read the focused Java file and the caret so the Spring mapping around the caret can be parsed."
+"editor.read" = "Read the focused Java file and the caret so the mapping around the caret can be parsed."
 "clipboard" = "Copy the API URL, cURL, JSON example, or exported document."
 "project.read" = "Read .easy-api.yaml and the Java files named by the method at the caret."
-"project.write" = "Write the exported OpenAPI or Markdown file under easy-api/."
-"secrets" = "Store the Apifox token and the YApi token in the system keychain."
+"project.write" = "Write the exported OpenAPI, Markdown, or Postman file under easy-api/."
+"secrets" = "Store Apifox and YApi tokens in the system keychain. Only the declared secret names can be used."
+"storage" = "Remember the last action and a remote document URL when the platform returns one."
+"events" = "Update the EasyApi menu as the caret moves between a method, a controller, and a data type."
 "net:localhost" = "Call an API on localhost and upload to a YApi server on localhost."
 "net:127.0.0.1" = "Call an API on 127.0.0.1 and upload to a YApi server on 127.0.0.1."
 "net:api.apifox.com" = "Upload an OpenAPI document to Apifox."
@@ -58,17 +62,27 @@ name = "yapi-token"
 label = "YApi project token"
 description = "Stored in the keychain. YApi reads the token from the form body, and OpenIDEA only substitutes secrets in headers, so each upload asks for the token again and does not print it."
 
+[[contributes.secrets]]
+name = "apifox-admin"
+label = "Apifox admin project token"
+description = "Token for an Apifox profile whose token-ref is apifox-admin. A profile cannot name a secret that is not declared here."
+
+[[contributes.secrets]]
+name = "yapi-student"
+label = "YApi student project token"
+description = "Token for a YApi profile whose token-ref is yapi-student. The value is asked for on each upload and is not written to YAML."
+
+[[contributes.secrets]]
+name = "yapi-teacher"
+label = "YApi teacher project token"
+description = "Token for a YApi profile whose token-ref is yapi-teacher. The value is asked for on each upload and is not written to YAML."
+
 [[contributes.endpoints]]
-files = ["**/*Controller.java", "**/*Resource.java", "**/*Api.java"]
+files = ["**/*Controller.java", "**/*Resource.java", "**/*Api.java", "**/*Client.java"]
 
 [[contributes.commands]]
-id = "call-api"
-title = "Call API"
-category = "EasyApi"
-
-[[contributes.commands]]
-id = "preview-api"
-title = "Preview API"
+id = "upload-default"
+title = "Upload to Default Target"
 category = "EasyApi"
 
 [[contributes.commands]]
@@ -97,8 +111,38 @@ title = "Export Markdown"
 category = "EasyApi"
 
 [[contributes.commands]]
+id = "export-postman"
+title = "Export Postman"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "preview-api"
+title = "Preview API"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "call-api"
+title = "Call API"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "copy-api-path"
+title = "Copy API Path"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "copy-full-url"
+title = "Copy Full URL"
+category = "EasyApi"
+
+[[contributes.commands]]
 id = "copy-api-url"
 title = "Copy API URL"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "copy-signature"
+title = "Copy API Signature"
 category = "EasyApi"
 
 [[contributes.commands]]
@@ -117,6 +161,76 @@ title = "Copy Response JSON"
 category = "EasyApi"
 
 [[contributes.commands]]
+id = "copy-response-data"
+title = "Copy Response Data"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "copy-api-markdown"
+title = "Copy API as Markdown"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "generate-http"
+title = "Generate HTTP File"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "open-apifox"
+title = "Open in Apifox"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "open-yapi"
+title = "Open in YApi"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "inspect-api"
+title = "Inspect API"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "repeat-last"
+title = "Repeat Last Export"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-json"
+title = "Fields to JSON"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-schema"
+title = "Fields to JSON Schema"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-typescript"
+title = "Fields to TypeScript"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-yaml"
+title = "Fields to YAML"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-markdown"
+title = "Fields to Markdown Table"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "fields-xml"
+title = "Fields to XML"
+category = "EasyApi"
+
+[[contributes.commands]]
+id = "preview-schema"
+title = "Preview Schema"
+category = "EasyApi"
+
+[[contributes.commands]]
 id = "copy-dto-json"
 title = "Copy DTO as JSON"
 category = "EasyApi"
@@ -126,92 +240,191 @@ id = "copy-dto-schema"
 title = "Copy DTO as JSON Schema"
 category = "EasyApi"
 
-[[contributes.menus]]
-menu = "editor.context"
-command = "call-api"
-submenu = "EasyApi"
-when = "editorLangId == java"
+[[contributes.commands]]
+id = "migrate-easyyapi"
+title = "Migrate EasyYapi Rules"
+category = "EasyApi"
+
+# The SDK has one submenu level and no separator field. Items that do not apply
+# to the caret are hidden with plugin.easyapi.target, which the caret handler sets.
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "preview-api"
+command = "upload-default"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-apifox"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-yapi"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi-json"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi-yaml"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-markdown"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export-postman"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "preview-api"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "call-api"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-http"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-api-path"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-full-url"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-url"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-signature"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-curl"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-request-json"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-response-json"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "copy-dto-json"
+command = "copy-response-data"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "copy-dto-schema"
+command = "copy-api-markdown"
 submenu = "EasyApi"
-when = "editorLangId == java"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-apifox"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-yapi"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'method'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "inspect-api"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-json"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-schema"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-typescript"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-yaml"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-markdown"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fields-xml"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "preview-schema"
+submenu = "EasyApi"
+when = "editorLangId == java && plugin.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "call-api"
-submenu = "EasyApi"
-
-[[contributes.menus]]
-menu = "projectView.context"
-command = "preview-api"
+command = "upload-default"
 submenu = "EasyApi"
 
 [[contributes.menus]]
@@ -241,35 +454,50 @@ submenu = "EasyApi"
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "copy-api-url"
+command = "export-postman"
 submenu = "EasyApi"
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "copy-curl"
+command = "preview-api"
 submenu = "EasyApi"
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "copy-request-json"
+command = "inspect-api"
 submenu = "EasyApi"
 
 [[contributes.menus]]
 menu = "projectView.context"
-command = "copy-response-json"
-submenu = "EasyApi"
-
-[[contributes.menus]]
-menu = "projectView.context"
-command = "copy-dto-json"
-submenu = "EasyApi"
-
-[[contributes.menus]]
-menu = "projectView.context"
-command = "copy-dto-schema"
+command = "migrate-easyyapi"
 submenu = "EasyApi"
 
 [[contributes.keymaps]]
 command = "copy-api-url"
 key = "Ctrl+Alt+U"
 mac = "Meta+Alt+U"
+
+[[contributes.keymaps]]
+command = "upload-default"
+key = "Alt+Shift+U"
+mac = "Alt+Shift+U"
+
+[[contributes.keymaps]]
+command = "repeat-last"
+key = "Alt+Shift+E"
+mac = "Alt+Shift+E"
+
+[[contributes.keymaps]]
+command = "preview-api"
+key = "Alt+Shift+V"
+mac = "Alt+Shift+V"
+
+[[contributes.keymaps]]
+command = "copy-api-path"
+key = "Alt+Shift+P"
+mac = "Alt+Shift+P"
+
+[[contributes.keymaps]]
+command = "call-api"
+key = "Alt+Shift+C"
+mac = "Alt+Shift+C"

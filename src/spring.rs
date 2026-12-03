@@ -24,6 +24,15 @@ pub fn mapping_spec(simple_name: &str) -> Option<MethodSpec> {
         "DeleteMapping" => MethodSpec::Fixed(HttpMethod::Delete),
         "PatchMapping" => MethodSpec::Fixed(HttpMethod::Patch),
         "RequestMapping" => MethodSpec::FromAttribute,
+        // Jakarta REST / JAX-RS. `@Path` carries the path; the verb annotations carry the method.
+        "Path" => MethodSpec::FromAttribute,
+        "GET" => MethodSpec::Fixed(HttpMethod::Get),
+        "POST" => MethodSpec::Fixed(HttpMethod::Post),
+        "PUT" => MethodSpec::Fixed(HttpMethod::Put),
+        "DELETE" => MethodSpec::Fixed(HttpMethod::Delete),
+        "PATCH" => MethodSpec::Fixed(HttpMethod::Patch),
+        "HEAD" => MethodSpec::Fixed(HttpMethod::Head),
+        "OPTIONS" => MethodSpec::Fixed(HttpMethod::Options),
         _ => return None,
     })
 }

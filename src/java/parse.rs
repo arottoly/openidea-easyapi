@@ -48,19 +48,30 @@ pub(crate) fn read_mapping(
         paths: Vec::new(),
         methods: Vec::new(),
     };
+    let mut bare_verb = false;
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
         if let Some(spec) = spring::mapping_spec(&simple) {
             mapping.present = true;
             let (paths, methods) = annotation_arguments(annotation, source, scope, enclosing)?;
-            if paths.is_empty() {
-                mapping.paths.push(String::new());
-            } else {
+            let contributed = !paths.is_empty();
+            if contributed {
                 mapping.paths.extend(paths);
             }
             match spec {
-                MethodSpec::Fixed(verb) => mapping.methods.push(verb),
-                MethodSpec::FromAttribute => mapping.methods.extend(methods),
+                MethodSpec::Fixed(verb) => {
+                    mapping.methods.push(verb);
+                    // `@GET` next to `@Path` must not add a second, empty path.
+                    if !contributed {
+                        bare_verb = true;
+                    }
+                }
+                MethodSpec::FromAttribute => {
+                    mapping.methods.extend(methods);
+                    if !contributed {
+                        mapping.paths.push(String::new());
+                    }
+                }
             }
             continue;
         }
@@ -93,6 +104,9 @@ pub(crate) fn read_mapping(
         if mapping.methods.is_empty() {
             mapping.methods.extend(meta.methods);
         }
+    }
+    if mapping.paths.is_empty() && bare_verb {
+        mapping.paths.push(String::new());
     }
     Ok(mapping)
 }

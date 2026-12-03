@@ -25,6 +25,76 @@ pub struct Config {
     pub apifox_overwrite: String,
     pub yapi_server: String,
     pub yapi_merge: String,
+    /// The key was present. An explicit default is not the same as a missing key.
+    pub server_set: bool,
+    pub title_set: bool,
+    pub apifox_project_set: bool,
+    pub yapi_server_set: bool,
+    pub context_path: String,
+    pub default_profile: Option<String>,
+    pub profiles: Vec<Profile>,
+    pub ignore_paths: Vec<String>,
+    pub ignore_param_annotations: Vec<String>,
+    pub example_fields: BTreeMap<String, String>,
+    pub example_mode: String,
+    pub example_collection: usize,
+    pub example_seed: u64,
+    pub example_depth: usize,
+    pub example_minimal: bool,
+    pub wrappers: Vec<Wrapper>,
+    pub category_strategy: String,
+    pub category_strip: String,
+    pub category_aliases: BTreeMap<String, String>,
+    pub import_strategy: String,
+    pub typescript_style: String,
+    pub typescript_comments: bool,
+    pub typescript_dependencies: bool,
+    pub typescript_enum: String,
+    pub typescript_mappings: BTreeMap<String, String>,
+}
+
+/// One export target. A project can upload student and admin APIs without editing tokens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub server: String,
+    pub project_id: String,
+    pub token_ref: String,
+    pub priority: i32,
+    pub paths: Vec<String>,
+    pub packages: Vec<String>,
+    pub modules: Vec<String>,
+    pub methods: Vec<String>,
+    pub strategy: String,
+    pub category_strategy: String,
+    pub strip_prefix: String,
+    pub aliases: BTreeMap<String, String>,
+}
+
+/// A response wrapper is recognized only when its type is configured.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrapper {
+    pub type_name: String,
+    pub data_path: String,
+}
+
+/// What a profile match decided. Equal priorities are never broken by file order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    One(Profile),
+    Choose(Vec<Profile>),
+    Fallback(Option<Profile>),
+}
+
+/// The parts of an endpoint a profile can match. Conditions that are empty are not tested.
+#[derive(Clone, Copy, Debug)]
+pub struct EndpointKey<'a> {
+    pub package_name: &'a str,
+    pub module_name: &'a str,
+    pub paths: &'a [String],
+    pub methods: &'a [String],
 }
 
 impl Default for Config {
@@ -44,6 +114,31 @@ impl Default for Config {
             apifox_overwrite: "AUTO_MERGE".into(),
             yapi_server: String::new(),
             yapi_merge: "good".into(),
+            server_set: false,
+            title_set: false,
+            apifox_project_set: false,
+            yapi_server_set: false,
+            context_path: String::new(),
+            default_profile: None,
+            profiles: Vec::new(),
+            ignore_paths: Vec::new(),
+            ignore_param_annotations: Vec::new(),
+            example_fields: BTreeMap::new(),
+            example_mode: "example".into(),
+            example_collection: 1,
+            example_seed: 1,
+            example_depth: 8,
+            example_minimal: false,
+            wrappers: Vec::new(),
+            category_strategy: String::new(),
+            category_strip: String::new(),
+            category_aliases: BTreeMap::new(),
+            import_strategy: "smart-merge".into(),
+            typescript_style: "interface".into(),
+            typescript_comments: true,
+            typescript_dependencies: true,
+            typescript_enum: "union".into(),
+            typescript_mappings: BTreeMap::new(),
         }
     }
 }
@@ -56,7 +151,21 @@ impl Config {
     }
 
     pub fn ignores_field(&self, name: &str) -> bool {
-        self.ignore_fields.iter().any(|ignored| ignored == name)
+        self.ignore_fields
+            .iter()
+            .any(|ignored| field_glob(ignored, name))
+    }
+
+    pub fn ignores_path(&self, path: &str) -> bool {
+        self.ignore_paths
+            .iter()
+            .any(|pattern| glob_match(pattern, path))
+    }
+
+    pub fn ignores_annotation(&self, name: &str) -> bool {
+        self.ignore_param_annotations
+            .iter()
+            .any(|ignored| ignored == name || ignored.rsplit('.').next() == Some(name))
     }
 
     pub fn ignores_operation(&self, class_name: &str, method_name: &str) -> bool {
@@ -113,6 +222,7 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
     if let Some(info) = root.get("info").and_then(Yaml::as_map) {
         if let Some(title) = info.get("title").and_then(Yaml::as_str) {
             config.title = title.to_owned();
+            config.title_set = true;
         }
         if let Some(version) = info.get("version").and_then(Yaml::as_str) {
             config.version = version.to_owned();
@@ -120,6 +230,14 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
     }
     if let Some(server) = root.get("server").and_then(Yaml::as_str) {
         config.server = server.to_owned();
+        config.server_set = true;
+    }
+    if let Some(context) = root
+        .get("contextPath")
+        .or_else(|| root.get("context-path"))
+        .and_then(Yaml::as_str)
+    {
+        config.context_path = context.to_owned();
     }
     if let Some(group) = root.get("group").and_then(Yaml::as_str) {
         config.group = group.to_owned();
@@ -155,6 +273,7 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
     if let Some(apifox) = root.get("apifox").and_then(Yaml::as_map) {
         if let Some(id) = apifox.get("projectId").and_then(Yaml::as_str) {
             config.apifox_project_id = id.to_owned();
+            config.apifox_project_set = true;
         }
         if let Some(mode) = apifox.get("overwrite").and_then(Yaml::as_str) {
             config.apifox_overwrite = mode.to_owned();
@@ -163,12 +282,429 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
     if let Some(yapi) = root.get("yapi").and_then(Yaml::as_map) {
         if let Some(server) = yapi.get("server").and_then(Yaml::as_str) {
             config.yapi_server = server.to_owned();
+            config.yapi_server_set = true;
         }
         if let Some(merge) = yapi.get("merge").and_then(Yaml::as_str) {
             config.yapi_merge = merge.to_owned();
         }
     }
+    if let Some(defaults) = root.get("defaults").and_then(Yaml::as_map)
+        && let Some(profile) = defaults.get("profile").and_then(Yaml::as_str)
+        && !profile.is_empty()
+    {
+        config.default_profile = Some(profile.to_owned());
+    }
+    if let Some(profiles) = root.get("profiles").and_then(Yaml::as_map) {
+        for (id, value) in profiles {
+            let Some(body) = value.as_map() else {
+                return Err(format!("profiles.{id} must be a mapping"));
+            };
+            config.profiles.push(read_profile(id, body)?);
+        }
+    }
+    if let Some(strategy) = root.get("import-strategy").and_then(Yaml::as_str) {
+        config.import_strategy = strategy.to_owned();
+    }
+    read_category(
+        root.get("category"),
+        &mut config.category_strategy,
+        &mut config.category_strip,
+        &mut config.category_aliases,
+    )?;
+    read_rules(root.get("rules"), &mut config)?;
+    read_examples(root.get("examples"), &mut config)?;
+    read_response(root.get("response"), &mut config)?;
+    read_typescript(root.get("typescript"), &mut config)?;
     Ok(config)
+}
+
+fn read_profile(id: &str, body: &BTreeMap<String, Yaml>) -> Result<Profile, String> {
+    let mut profile = Profile {
+        id: id.to_owned(),
+        name: body
+            .get("name")
+            .and_then(Yaml::as_str)
+            .unwrap_or(id)
+            .to_owned(),
+        platform: body
+            .get("platform")
+            .and_then(Yaml::as_str)
+            .unwrap_or("yapi")
+            .to_owned(),
+        server: body
+            .get("server")
+            .and_then(Yaml::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        project_id: body
+            .get("project-id")
+            .or_else(|| body.get("projectId"))
+            .and_then(Yaml::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        token_ref: body
+            .get("token-ref")
+            .or_else(|| body.get("tokenRef"))
+            .and_then(Yaml::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        priority: body
+            .get("priority")
+            .and_then(Yaml::as_str)
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0),
+        paths: Vec::new(),
+        packages: Vec::new(),
+        modules: Vec::new(),
+        methods: Vec::new(),
+        strategy: body
+            .get("import-strategy")
+            .and_then(Yaml::as_str)
+            .unwrap_or("smart-merge")
+            .to_owned(),
+        category_strategy: String::new(),
+        strip_prefix: String::new(),
+        aliases: BTreeMap::new(),
+    };
+    if let Some(matched) = body.get("match").and_then(Yaml::as_map) {
+        profile.paths = string_list(matched.get("paths"));
+        profile.packages = string_list(matched.get("packages"));
+        profile.modules = string_list(matched.get("modules"));
+        profile.methods = string_list(matched.get("methods"));
+    }
+    read_category(
+        body.get("category"),
+        &mut profile.category_strategy,
+        &mut profile.strip_prefix,
+        &mut profile.aliases,
+    )?;
+    Ok(profile)
+}
+
+fn read_category(
+    value: Option<&Yaml>,
+    strategy: &mut String,
+    strip: &mut String,
+    aliases: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let Some(body) = value.and_then(Yaml::as_map) else {
+        return Ok(());
+    };
+    if let Some(text) = body.get("strategy").and_then(Yaml::as_str) {
+        *strategy = text.to_owned();
+    }
+    if let Some(text) = body
+        .get("strip-prefix")
+        .or_else(|| body.get("stripPrefix"))
+        .and_then(Yaml::as_str)
+    {
+        *strip = text.to_owned();
+    }
+    if let Some(map) = body.get("aliases").and_then(Yaml::as_map) {
+        for (key, value) in map {
+            let Some(value) = value.as_str() else {
+                return Err(format!("category alias `{key}` must be a string"));
+            };
+            aliases.insert(key.clone(), value.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn read_rules(value: Option<&Yaml>, config: &mut Config) -> Result<(), String> {
+    let Some(rules) = value.and_then(Yaml::as_map) else {
+        return Ok(());
+    };
+    if let Some(ignore) = rules.get("ignore").and_then(Yaml::as_map) {
+        if let Some(parameters) = ignore.get("parameters").and_then(Yaml::as_map) {
+            extend_strings(&mut config.ignore_types, parameters.get("types"));
+            config.ignore_param_annotations = string_list(parameters.get("annotations"));
+        }
+        extend_strings(&mut config.ignore_fields, ignore.get("fields"));
+        for pattern in string_list(ignore.get("endpoints")) {
+            if pattern.contains('/') || pattern.contains('*') {
+                config.ignore_paths.push(pattern);
+            } else {
+                config.ignore_operations.push(pattern);
+            }
+        }
+    }
+    if let Some(types) = rules.get("types").and_then(Yaml::as_map) {
+        for (name, value) in types {
+            let spec = match value {
+                Yaml::Scalar(text) => text.clone(),
+                Yaml::Map(body) => {
+                    let kind = body.get("type").and_then(Yaml::as_str).unwrap_or("string");
+                    let format = body.get("format").and_then(Yaml::as_str).unwrap_or("");
+                    if format.is_empty() {
+                        kind.to_owned()
+                    } else {
+                        format!("{kind}:{format}")
+                    }
+                }
+                _ => return Err(format!("rules.types.{name} must be a string or a mapping")),
+            };
+            config.type_mappings.insert(name.clone(), spec);
+        }
+    }
+    if let Some(security) = rules.get("security").and_then(Yaml::as_map)
+        && let Some(annotations) = security.get("annotations").and_then(Yaml::as_map)
+    {
+        for name in annotations.keys() {
+            if !config
+                .auth_annotations
+                .iter()
+                .any(|existing| existing == name)
+            {
+                config.auth_annotations.push(name.clone());
+            }
+        }
+    }
+    if let Some(examples) = rules.get("examples") {
+        read_examples(Some(examples), config)?;
+    }
+    Ok(())
+}
+
+fn read_examples(value: Option<&Yaml>, config: &mut Config) -> Result<(), String> {
+    let Some(body) = value.and_then(Yaml::as_map) else {
+        return Ok(());
+    };
+    if let Some(mode) = body.get("mode").and_then(Yaml::as_str) {
+        config.example_mode = mode.to_owned();
+        config.example_minimal = mode == "minimal";
+    }
+    if let Some(size) = body
+        .get("collection-size")
+        .or_else(|| body.get("collectionSize"))
+        .and_then(Yaml::as_str)
+        && let Ok(size) = size.parse::<usize>()
+    {
+        config.example_collection = size.max(1);
+    }
+    if let Some(depth) = body
+        .get("max-depth")
+        .or_else(|| body.get("maxDepth"))
+        .and_then(Yaml::as_str)
+        && let Ok(depth) = depth.parse::<usize>()
+    {
+        config.example_depth = depth.max(1);
+    }
+    if let Some(seed) = body.get("seed").and_then(Yaml::as_str)
+        && let Ok(seed) = seed.parse::<u64>()
+    {
+        config.example_seed = seed;
+    }
+    if let Some(fields) = body.get("fields").and_then(Yaml::as_map) {
+        for (name, value) in fields {
+            let Some(value) = value.as_str() else {
+                return Err(format!("examples.fields.{name} must be a string"));
+            };
+            config.example_fields.insert(name.clone(), value.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn read_response(value: Option<&Yaml>, config: &mut Config) -> Result<(), String> {
+    let Some(body) = value.and_then(Yaml::as_map) else {
+        return Ok(());
+    };
+    let Some(wrappers) = body.get("wrappers").and_then(Yaml::as_list) else {
+        return Ok(());
+    };
+    for wrapper in wrappers {
+        let Some(wrapper) = wrapper.as_map() else {
+            return Err("each response wrapper must be a mapping".into());
+        };
+        let type_name = wrapper
+            .get("type")
+            .and_then(Yaml::as_str)
+            .ok_or("a response wrapper is missing type")?;
+        let data_path = wrapper
+            .get("data-path")
+            .or_else(|| wrapper.get("dataPath"))
+            .and_then(Yaml::as_str)
+            .unwrap_or("data");
+        config.wrappers.push(Wrapper {
+            type_name: type_name.to_owned(),
+            data_path: data_path.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn read_typescript(value: Option<&Yaml>, config: &mut Config) -> Result<(), String> {
+    let Some(body) = value.and_then(Yaml::as_map) else {
+        return Ok(());
+    };
+    if let Some(style) = body.get("style").and_then(Yaml::as_str) {
+        config.typescript_style = style.to_owned();
+    }
+    if let Some(flag) = body.get("include-comments").and_then(Yaml::as_str) {
+        config.typescript_comments = flag != "false";
+    }
+    if let Some(flag) = body.get("include-dependencies").and_then(Yaml::as_str) {
+        config.typescript_dependencies = flag != "false";
+    }
+    if let Some(style) = body.get("enum-style").and_then(Yaml::as_str) {
+        config.typescript_enum = style.to_owned();
+    }
+    if let Some(mappings) = body.get("type-mappings").and_then(Yaml::as_map) {
+        for (name, value) in mappings {
+            let Some(value) = value.as_str() else {
+                return Err(format!("typescript.type-mappings.{name} must be a string"));
+            };
+            config
+                .typescript_mappings
+                .insert(name.clone(), value.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn string_list(value: Option<&Yaml>) -> Vec<String> {
+    value
+        .and_then(Yaml::as_list)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Yaml::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Picks a profile. Several matches of the same priority stay unresolved.
+pub fn route(config: &Config, key: EndpointKey<'_>, platform: Option<&str>) -> Route {
+    let mut matched: Vec<&Profile> = config
+        .profiles
+        .iter()
+        .filter(|profile| platform.is_none_or(|want| profile.platform.eq_ignore_ascii_case(want)))
+        .filter(|profile| profile_matches(profile, key))
+        .collect();
+    if matched.is_empty() {
+        let fallback = config.default_profile.as_deref().and_then(|id| {
+            config.profiles.iter().find(|profile| {
+                profile.id == id
+                    && platform.is_none_or(|want| profile.platform.eq_ignore_ascii_case(want))
+            })
+        });
+        return Route::Fallback(fallback.cloned());
+    }
+    let best = matched
+        .iter()
+        .map(|profile| profile.priority)
+        .max()
+        .unwrap_or(0);
+    matched.retain(|profile| profile.priority == best);
+    if matched.len() == 1 {
+        Route::One(matched[0].clone())
+    } else {
+        Route::Choose(matched.into_iter().cloned().collect())
+    }
+}
+
+fn profile_matches(profile: &Profile, key: EndpointKey<'_>) -> bool {
+    let mut seen = false;
+    if !profile.paths.is_empty() {
+        seen = true;
+        if !key.paths.iter().any(|path| {
+            profile
+                .paths
+                .iter()
+                .any(|pattern| glob_match(pattern, path))
+        }) {
+            return false;
+        }
+    }
+    if !profile.packages.is_empty() {
+        seen = true;
+        if !profile
+            .packages
+            .iter()
+            .any(|pattern| glob_match(pattern, key.package_name))
+        {
+            return false;
+        }
+    }
+    if !profile.modules.is_empty() {
+        seen = true;
+        if !profile
+            .modules
+            .iter()
+            .any(|pattern| pattern == key.module_name || glob_match(pattern, key.module_name))
+        {
+            return false;
+        }
+    }
+    if !profile.methods.is_empty() {
+        seen = true;
+        if !key.methods.iter().any(|method| {
+            profile
+                .methods
+                .iter()
+                .any(|pattern| pattern.eq_ignore_ascii_case(method))
+        }) {
+            return false;
+        }
+    }
+    seen
+}
+
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern.is_empty() || pattern == "*" || pattern == "**" {
+        return true;
+    }
+    if let Some(prefix) = pattern
+        .strip_suffix("/**")
+        .or_else(|| pattern.strip_suffix(".**"))
+    {
+        return text == prefix
+            || text.starts_with(&format!("{prefix}/"))
+            || text.starts_with(&format!("{prefix}."));
+    }
+    if let Some(prefix) = pattern
+        .strip_suffix("/*")
+        .or_else(|| pattern.strip_suffix(".*"))
+    {
+        let Some(rest) = text.strip_prefix(prefix) else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('.')) else {
+            return false;
+        };
+        return !rest.contains('/') && !rest.contains('.');
+    }
+    pattern == text
+}
+
+fn field_glob(pattern: &str, name: &str) -> bool {
+    if pattern == name {
+        return true;
+    }
+    if let Some(suffix) = pattern
+        .strip_prefix("**.")
+        .or_else(|| pattern.strip_prefix("*."))
+    {
+        return name == suffix || name.ends_with(&format!(".{suffix}"));
+    }
+    false
+}
+
+/// Secret names this plugin is allowed to store. OpenIDEA rejects any other name.
+pub const DECLARED_SECRETS: &[&str] = &[
+    "apifox-token",
+    "yapi-token",
+    "apifox-admin",
+    "yapi-student",
+    "yapi-teacher",
+];
+
+pub fn declared_secret(name: &str) -> bool {
+    DECLARED_SECRETS.contains(&name)
 }
 
 fn extend_strings(into: &mut Vec<String>, value: Option<&Yaml>) {
@@ -357,5 +893,129 @@ yapi:
         assert_eq!(config.apifox_project_id, "42");
         assert_eq!(config.yapi_server, "https://yapi.example.com");
         assert_eq!(config.yapi_merge, "merge");
+        assert!(config.server_set);
+        assert!(config.profiles.is_empty());
+    }
+
+    #[test]
+    fn an_explicit_default_server_is_not_treated_as_unset() {
+        let config = parse_yaml("server: http://localhost:8080\n").unwrap();
+        assert!(config.server_set);
+        assert_eq!(config.server, "http://localhost:8080");
+        let missing = parse_yaml("info:\n  title: Shop\n").unwrap();
+        assert!(!missing.server_set);
+        assert!(missing.title_set);
+    }
+
+    #[test]
+    fn profiles_match_on_path_and_package_and_do_not_use_file_order() {
+        let config = parse_yaml(
+            r#"
+defaults:
+  profile: student
+profiles:
+  student:
+    name: 学生端接口
+    platform: yapi
+    server: https://yapi.example.com
+    token-ref: yapi-student
+    priority: 1
+    match:
+      paths:
+        - /student/**
+  teacher:
+    name: 教师端接口
+    platform: yapi
+    server: https://yapi.example.com
+    token-ref: yapi-teacher
+    priority: 1
+    match:
+      paths:
+        - /student/**
+  admin:
+    name: 管理端接口
+    platform: apifox
+    project-id: "123456"
+    token-ref: apifox-admin
+    match:
+      packages:
+        - com.example.admin.**
+      paths:
+        - /admin/**
+rules:
+  ignore:
+    fields:
+      - "**.serialVersionUID"
+    endpoints:
+      - /internal/**
+  types:
+    java.time.LocalDate:
+      type: string
+      format: date
+response:
+  wrappers:
+    - type: com.example.common.ApiRes
+      data-path: data
+examples:
+  mode: example
+  seed: 42
+  fields:
+    username: alice
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.default_profile.as_deref(), Some("student"));
+        assert!(config.ignores_field("serialVersionUID"));
+        assert!(config.ignores_path("/internal/health"));
+        assert_eq!(
+            config
+                .type_mappings
+                .get("java.time.LocalDate")
+                .map(String::as_str),
+            Some("string:date")
+        );
+        assert_eq!(config.wrappers[0].data_path, "data");
+        assert_eq!(config.example_fields["username"], "alice");
+        assert_eq!(config.example_seed, 42);
+        let student = EndpointKey {
+            package_name: "com.example.student",
+            module_name: "student-api",
+            paths: &["/student/list".into()],
+            methods: &["GET".into()],
+        };
+        match route(&config, student, None) {
+            Route::Choose(profiles) => {
+                let ids: Vec<_> = profiles.iter().map(|profile| profile.id.as_str()).collect();
+                assert!(
+                    ids.contains(&"student") && ids.contains(&"teacher"),
+                    "{ids:?}"
+                );
+            }
+            other => panic!("expected a tie, got {other:?}"),
+        }
+        let admin = EndpointKey {
+            package_name: "com.example.admin.web",
+            module_name: "",
+            paths: &["/admin/users".into()],
+            methods: &["GET".into()],
+        };
+        match route(&config, admin, Some("apifox")) {
+            Route::One(profile) => assert_eq!(profile.id, "admin"),
+            other => panic!("expected admin, got {other:?}"),
+        }
+        let other = EndpointKey {
+            package_name: "com.example.other",
+            module_name: "",
+            paths: &["/other".into()],
+            methods: &["GET".into()],
+        };
+        match route(&config, other, None) {
+            Route::Fallback(Some(profile)) => assert_eq!(profile.id, "student"),
+            other => panic!("expected the default profile, got {other:?}"),
+        }
+        match route(&config, other, Some("apifox")) {
+            Route::Fallback(None) => {}
+            other => panic!("a yapi default must not satisfy an Apifox upload, got {other:?}"),
+        }
     }
 }

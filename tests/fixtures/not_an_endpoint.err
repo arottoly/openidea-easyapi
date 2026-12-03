@@ -1,1 +1,1 @@
-`helper` is not a Spring MVC endpoint. Recognized mappings are @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, @PatchMapping, and annotations that are themselves annotated with one of those.
+`helper` is not a Spring MVC endpoint. Recognized mappings are @RequestMapping, @GetMapping, @PostMapping, @PutMapping, @DeleteMapping, @PatchMapping, JAX-RS @Path with @GET/@POST/@PUT/@DELETE/@PATCH, and annotations that are themselves annotated with one of those.

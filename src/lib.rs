@@ -1,21 +1,58 @@
 //! EasyApi: parse a Spring MVC method and copy, export, preview, or upload it.
 
+#[cfg(test)]
+mod checks;
 mod commands;
 mod config;
 mod export;
+mod i18n;
 mod integrations;
 mod java;
+mod migrate;
 mod model;
+mod present;
 mod spring;
 
 use openidea_plugin::{
-    Error, Invocation, Plugin, endpoints::Endpoint, endpoints::EndpointsProvider, register_plugin,
+    Error, Event, EventKind, Invocation, Plugin, endpoints::Endpoint, endpoints::EndpointsProvider,
+    host, register_plugin,
 };
 
 #[derive(Default)]
 struct EasyApi;
 
 impl Plugin for EasyApi {
+    fn activate(&mut self, _ctx: &openidea_plugin::Context) -> Result<(), Error> {
+        host::subscribe(EventKind::CaretMoved)?;
+        host::subscribe(EventKind::EditorFocused)?;
+        let _ = host::set_context("target", openidea_plugin::ContextValue::Text("file".into()));
+        Ok(())
+    }
+
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        for event in events {
+            match event {
+                Event::EditorFocused(Some(path)) => refresh_file(ctx, path, 0, 0),
+                Event::Other { kind, data } if kind == "caret-moved" => {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                        let path = value
+                            .get("path")
+                            .and_then(|item| item.as_str())
+                            .unwrap_or("");
+                        let line = value
+                            .get("line")
+                            .and_then(|item| item.as_u64())
+                            .unwrap_or(0) as u32;
+                        let column =
+                            value.get("col").and_then(|item| item.as_u64()).unwrap_or(0) as u32;
+                        refresh_file(ctx, path, line, column);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn run_command(
         &mut self,
         id: &str,
@@ -30,6 +67,21 @@ impl EndpointsProvider for EasyApi {
     fn endpoints(&mut self, ctx: &Invocation) -> Result<Vec<Endpoint>, Error> {
         commands::endpoints(ctx)
     }
+}
+
+fn refresh_file(ctx: &Invocation, path: &str, line: u32, column: u32) {
+    if !path.ends_with(".java") {
+        let _ = host::set_context("target", openidea_plugin::ContextValue::Text("file".into()));
+        return;
+    }
+    let Some(project) = ctx.project() else {
+        return;
+    };
+    let Ok(text) = project.read_file(path) else {
+        return;
+    };
+    let target = java::classify(&text, line, column);
+    let _ = host::set_context("target", openidea_plugin::ContextValue::Text(target.into()));
 }
 
 register_plugin!(EasyApi, endpoints);

@@ -6,22 +6,26 @@ OpenIDEA 的 Java Spring MVC 接口导出插件。在编辑器或项目树里选
 
 在 Java 文件中把光标放进控制器方法（方法体、签名、映射注解，或紧贴该方法的 Javadoc）。光标在类里但不在方法上时，作用范围是这个类的全部接口。项目树里可以选中 Java 文件或目录。
 
-右键 **EasyApi**：
+右键 **EasyApi**。OpenIDEA 的上下文菜单只有一层子菜单，没有分隔线，所以「导出为」「复制为」「字段转换」都写在命令标题里，而不是再套一层菜单。光标移动后插件会设置 `plugin.easyapi.target`：映射方法显示调用和复制，控制器或文件显示批量导出，普通数据类只显示 Fields to。项目树里没有 Call API，也没有只适用于单个接口的复制。
 
 | 菜单 | 结果 |
 | --- | --- |
-| Copy API URL | 剪贴板，一行一个 `GET /api/users/{id}`。未指定动词时写成 `*`。快捷键 `Ctrl+Alt+U`（macOS `Cmd+Alt+U`） |
-| Copy cURL | 每个动词和路径一条 curl。路径、query 和请求头用示例值，并带上 `.easy-api.yaml` 里的 `headers` |
-| Copy Request JSON / Copy Response JSON | 请求体或响应的 JSON 示例。没有请求体时，复制 query 参数组成的 JSON |
-| Copy DTO as JSON / Copy DTO as JSON Schema | 光标所在类型；没有字段时用方法的返回类型 |
-| Preview API | 在只读标签页里打开 Markdown，命令结果也是这段 Markdown |
-| Export OpenAPI (JSON / YAML) / Export Markdown | 写入项目的 `easy-api/`，同时复制到剪贴板并打开标签页。通知只写路径和接口数量，完整文档在剪贴板和标签页 |
-| Call API | 打开 IntelliJ 风格的 `.http` 标签，并按当前服务器地址发一次请求。query 使用示例值 |
-| Upload to Apifox / Upload to YApi | 上传同一份 OpenAPI |
+| Upload to Default Target | 按 Export Profile 匹配目标。快捷键 `Alt+Shift+U`，可在快捷键设置里改，不会抢走 IDE 已有的键 |
+| Upload to Apifox / Upload to YApi | 只匹配对应平台的配置组；没有配置组时走原来的项目设置 |
+| Export OpenAPI / Markdown / Postman | 写入 `easy-api/`，复制到剪贴板并打开标签页。Postman 是 Collection v2.1，令牌是 `{{token}}` |
+| Preview API / Inspect API | 预览 Markdown。Inspect 给每条诊断标上 ERROR、WARNING 或 INFO。ERROR 会阻止上传 |
+| Call API / Generate HTTP File | Call 打开发起请求的 `.http` 并发送一次。Generate 只生成文件，不发送。认证写成空的 `@token`，不写入真实令牌 |
+| Copy API Path / Copy Full URL / Copy API URL | 路径不含动词和服务器。完整地址拼 `server`、`contextPath` 和方法路径，保留 `{id}`。Copy API URL 仍是 `GET /path`，快捷键 `Ctrl+Alt+U` |
+| Copy API Signature / Copy API as Markdown | 给同事或编码助手的短签名，或一份可粘贴的 Markdown |
+| Copy Response Data | 只复制 `response.wrappers` 里声明的包装类型的数据字段。响应里碰巧有 `data` 不会被解开 |
+| Fields to … / Preview Schema | 在 DTO、VO、Record 上把同一份 schema 转成 JSON、JSON Schema、TypeScript、YAML、Markdown 表或通用 XML |
+| Open in Apifox / Open in YApi | 只打开平台返回过的 http(s) 地址。没有记录时提示先上传，不猜测 URL |
+| Repeat Last Export | 重复上一次 EasyApi 命令。快捷键 `Alt+Shift+E` |
+| Migrate EasyYapi Rules | 读项目根的 `.easy.api.config`，预览能转换的声明式规则。不执行 Groovy，不覆盖原文件 |
 
-多个接口时，导出和上传会先让你勾选，再确认。复制 URL 不确认，类范围内的接口会全部复制。导出的 OpenAPI 只保留选中接口用到的 schema。
+多个接口时，导出和上传会先让你勾选，再确认。配置组不同的一批接口会先展示分组计划。复制 URL 不确认。导出的 OpenAPI 只保留选中接口用到的 schema。
 
-JSON 示例里，字符串用字段名；`date`、`date-time`、`uuid`、`email` 等 format 用对应的示例值；整数和小数默认是 `1`，有 `minimum` 时用那个下界。Copy DTO as JSON Schema 里的 `$ref` 指向 `#/$defs/`。
+JSON 示例由同一套生成器产生，模式在 `examples.mode`：`default` 用 `"string"`、`1`、`true`；`example` 按字段名和 format；`random` 在约束内取值，相同 `seed` 结果相同；`minimal` 只保留已知必填字段。`password`、`token`、`secret` 只生成占位符。Copy DTO as JSON Schema 里的 `$ref` 指向 `#/$defs/`。
 
 类上没有 `@Controller` 或 `@RestController` 时仍会导出，通知里给出警告。警告不进入剪贴板。
 
@@ -30,6 +34,7 @@ JSON 示例里，字符串用字段名；`date`、`date-time`、`uuid`、`email`
 只解析当前选择和它点名的类型，不在启动时扫描整个工程。语法树来自 Tree-sitter Java。
 
 - `@RestController`、`@Controller`、`@RequestMapping` 和各动词注解。类路径与方法路径按 Spring 的方式拼接。
+- `@FeignClient` 标为出站客户端，默认不和控制器一起上传。Jakarta REST 的 `@Path` 与 `@GET`、`@POST`、`@PUT`、`@DELETE`、`@PATCH`，以及 `@PathParam`、`@QueryParam`、`@HeaderParam`、`@BeanParam`、`@Consumes`、`@Produces`，走同一套 schema。
 - 本文件的 `static final String` 和接口常量。其它文件里的常量会按类型名读取；读不到就失败，不猜路径。
 - 同一文件或另一个文件里、自身带有映射注解的组合注解。使用处的 `value` / `path` 覆盖元注解上的路径。不实现完整的 `@AliasFor`。
 - 参数：`@PathVariable`、`@RequestParam`、`@RequestHeader`、`@RequestBody`。没有注解的简单类型当作 query，复杂类型按字段展开，嵌套字段用点号，最多 4 层。
@@ -45,8 +50,9 @@ JSON 示例里，字符串用字段名；`date`、`date-time`、`uuid`、`email`
 - `@Size` 在字符串上是 `minLength`，在集合上是 `minItems`。
 - `@AuthenticationPrincipal`、`@RequestAttribute`、`@SessionAttribute` 以及配置里的注入类型不会被展开成 query。`@CookieValue` 导出为 cookie。
 - 诊断写在结果的 warnings 里，OpenAPI 的 `info.x-easyapi-diagnostics` 也会带上。路径常量缺失或动词冲突仍会让该方法失败。
+- Javadoc 的第一句是摘要，其余是描述。`@param`、`@return`、`@throws`、`@deprecated`、`@since` 会进入文档。`@throws` 不会被猜成 HTTP 状态码。`@api.name`、`@api.group`、`@api.ignore`、`@api.example`、`@api.mock`、`@api.required`、`@api.status`、`@api.order`、`@api.description` 只影响文档。项目规则优先于这些标签，标签优先于 Swagger，再其次是标准 Javadoc 和符号名。
 
-HTTP Client 索引只看 `*Controller.java`、`*Resource.java`、`*Api.java`，最多 500 个文件，跳过 `target/` 和 `build/`。
+HTTP Client 索引只看 `*Controller.java`、`*Resource.java`、`*Api.java`、`*Client.java`，最多 500 个文件，跳过 `target/` 和 `build/`。
 
 ## 配置
 
@@ -79,15 +85,42 @@ yapi:
 
 `overwrite` 可以是 `OVERWRITE_EXISTING`、`AUTO_MERGE`、`KEEP_EXISTING`、`CREATE_NEW`。`merge` 可以是 `normal`、`good`、`merge`。
 
-设置页可以填写服务器地址、文档标题、Apifox 项目 ID 和 YApi 服务器。YAML 里写了非默认值时，以 YAML 为准。
+一个工程里有多套文档项目时，用 `profiles`。同一类条件里的多个模式是或，不同条件是与。优先级用显式的 `priority`，不会按 YAML 里的先后静默挑选。没有命中时才用 `defaults.profile`。示例见 [examples/easy-api.yaml](examples/easy-api.yaml)。
 
-配置优先级：`.easy-api.yaml` 里的非默认值优先于设置页。设置页只填补 YAML 没写、或仍是默认值的项。令牌不进这个文件，也不进日志或命令结果：
+```yaml
+defaults:
+  profile: student
+profiles:
+  student:
+    name: 学生端接口
+    platform: yapi
+    server: https://yapi.example.com
+    token-ref: yapi-student
+    match:
+      paths:
+        - /student/**
+    category:
+      strategy: package
+      strip-prefix: com.example.student
+      aliases:
+        student: 学生端
+    import-strategy: smart-merge
+```
 
-- Apifox 令牌存在安全存储 `apifox-token`。请求头是 `Authorization: Bearer {{secret:apifox-token}}`，由 OpenIDEA 替换，插件读不到令牌。
-- YApi 的官方导入接口把令牌放在表单正文里，而 OpenIDEA 只替换请求头里的密钥。因此每次上传都会再问一次令牌，问到的值会写入安全存储，但下一次上传不能从安全存储读回来。
+`import-strategy` 的 `smart-merge` 对应 Apifox `AUTO_MERGE` 和 YApi `good`，`overwrite` 对应 `OVERWRITE_EXISTING` 和 `merge`，`create-only` 对应 Apifox `KEEP_EXISTING` 和 YApi `normal`。`KEEP_EXISTING` 是平台「保留已有定义」的行为，不是逐条跳过的保证。导入响应里没有逐条计数时，结果只写批次是否成功，不编造新增或更新数量。目录名写进 OpenAPI tag；平台是否把它显示成多级目录，以导入器为准。429、502、503、504 对可覆盖的导入会再请求一次。`create-only` 不自动重试。
+
+`rules` 可以忽略参数类型、注解、字段和路径，补充类型映射、示例和认证注解。`response.wrappers` 用全限定名声明统一包装，只影响 Copy Response Data。`examples` 和 `typescript` 控制示例与 TypeScript。旧的扁平键仍然有效。
+
+设置页可以填写服务器地址、文档标题、Apifox 项目 ID 和 YApi 服务器。优先级是：本次操作、项目 YAML、IDE 项目设置、IDE 全局设置、内置默认值。YAML 里写了的键算已配置，即使值等于默认值或为空；没写的键才由设置页补上。
+
+令牌不进这个文件，也不进日志、剪贴板或生成的 HTTP / cURL：
+
+- 可用的密钥名只有清单里声明的 `apifox-token`、`yapi-token`、`apifox-admin`、`yapi-student`、`yapi-teacher`。`token-ref` 必须是其中之一。OpenIDEA 不允许运行时再注册一个密钥名，所以不能为了多配置组把令牌写进 YAML。
+- Apifox 请求头是 `Authorization: Bearer {{secret:名称}}`，由 OpenIDEA 替换，插件读不到令牌。
+- YApi 的官方导入接口把令牌放在表单正文里，而 OpenIDEA 只替换请求头里的密钥。因此每次上传都会再问一次令牌，问到的值会写入对应的密钥名，但下一次上传不能从安全存储读回来。
 - 上传不会删除远程接口。HTTP 2xx 之外，YApi 的 `errcode != 0` 和 Apifox 的 `success: false` 或 `error` 都算失败，并在结果里带上原因。
 
-还没做的能力写在 [ROADMAP.md](ROADMAP.md)。这里的回归样例是 `tests/fixtures/parse` 里的多文件工程，不是一份外部的大型多模块仓库。
+菜单标题跟随 IDE 语言，`locales/zh-CN.json` 提供简体中文。运行时通知在 `host::locale()` 以 `zh` 开头时使用中文。还没做的能力写在 [ROADMAP.md](ROADMAP.md)。这里的回归样例是 `tests/fixtures/parse` 里的多文件工程，不是一份外部的大型多模块仓库。
 
 ## 构建和安装
 

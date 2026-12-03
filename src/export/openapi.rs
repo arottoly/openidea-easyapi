@@ -125,7 +125,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
         value.insert("parameters".into(), Value::Array(parameters));
     }
     if let Some(body) = &operation.body {
-        let example = example_of(body, &api.schemas);
+        let example = example_of(body, api);
         value.insert(
             "requestBody".into(),
             json!({
@@ -135,7 +135,7 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
         );
     }
     let responses = if let Some(response) = &operation.response {
-        let example = example_of(response, &api.schemas);
+        let example = example_of(response, api);
         json!({
             "200": {
                 "description": "OK",
@@ -158,9 +158,16 @@ fn operation_value(api: &ApiFile, operation: &Operation, verb: HttpMethod) -> Va
     Value::Object(value)
 }
 
-fn example_of(schema: &Schema, schemas: &BTreeMap<String, Schema>) -> Value {
+fn example_of(schema: &Schema, api: &ApiFile) -> Value {
     let mut warnings = Vec::new();
-    crate::model::example(schema, schemas, &mut Vec::new(), &mut warnings)
+    crate::model::example_with(
+        schema,
+        &api.schemas,
+        &mut Vec::new(),
+        &mut warnings,
+        "",
+        &api.samples(),
+    )
 }
 
 const COMPONENTS: &str = "#/components/schemas/";
