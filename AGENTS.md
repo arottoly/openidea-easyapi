@@ -5,6 +5,7 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 ## 版本
 
 - 宿主：OpenIDEA **v0.1.56**。`plugin.toml` 的 `engines.openidea` 是 `^1.19`。
+- 插件 ID 是 `arottoly.easyapi`。`host::set_context("target", ...)` 在菜单里写成 `plugin.arottoly.easyapi.target`。发布流程见 `docs/publishing.md`。签名私钥不进仓库。
 - WIT：`openidea:plugin@1.19.0`。SDK 依赖是 `openidea-plugin`，git tag `v0.1.56`。
 - 不要改到仓库 `main`。v0.1.57 起插件 API 是 1.20，用更新的 minor 编出来的组件在 0.1.56 中拒绝加载。
 - Rust edition 2024。工具链文件固定 stable，并带上 `wasm32-wasip2`、rustfmt、clippy。

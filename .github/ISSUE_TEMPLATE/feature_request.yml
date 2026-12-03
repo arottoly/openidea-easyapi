@@ -1,0 +1,12 @@
+name: Feature request
+description: A parser, export, or upload gap
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What should EasyApi do
+      description: Include the Java shape or the document platform behavior. EasyApi stays a source export plugin, not an API workbench.
+    validations:
+      required: true

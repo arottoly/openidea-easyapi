@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  OPENIDEA_TAG: v0.1.56
+  WASI_SDK_VERSION: "34.0"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: wasm32-wasip2
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version matches the tag
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          plugin_version="$(sed -n 's/^version = "\(.*\)"/\1/p' plugin.toml | head -1)"
+          plugin_id="$(sed -n 's/^id = "\(.*\)"/\1/p' plugin.toml | head -1)"
+          if [ "$tag" != "$cargo_version" ] || [ "$tag" != "$plugin_version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml ($cargo_version) and plugin.toml ($plugin_version)"
+            exit 1
+          fi
+          if [ "$plugin_id" != "arottoly.easyapi" ]; then
+            echo "unexpected plugin id: $plugin_id"
+            exit 1
+          fi
+          echo "PACKAGE=${plugin_id}-${tag}.oiplugin" >> "$GITHUB_ENV"
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+
+      - name: Format, Clippy, and tests
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: WASI SDK 34
+        run: |
+          set -euo pipefail
+          archive="wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$archive"
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$archive"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux" >> "$GITHUB_ENV"
+
+      - name: openidea-plugin 0.1.56
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$OPENIDEA_TAG" --repo l0ng-ai/openidea \
+            -p openidea-plugin-linux-x86_64.gz -D "$RUNNER_TEMP"
+          gunzip -c "$RUNNER_TEMP/openidea-plugin-linux-x86_64.gz" > "$RUNNER_TEMP/openidea-plugin"
+          chmod +x "$RUNNER_TEMP/openidea-plugin"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          openidea-plugin --version | grep -F 'plugin API 1.19.0'
+
+      - name: Build, sign, and check
+        env:
+          OPENIDEA_SIGNING_KEY: ${{ secrets.OPENIDEA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENIDEA_SIGNING_KEY:-}" ]; then
+            echo "OPENIDEA_SIGNING_KEY is empty. Refusing to publish an unsigned package."
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$OPENIDEA_SIGNING_KEY" > "$RUNNER_TEMP/publisher.key"
+          openidea-plugin build
+          openidea-plugin pack . --key "$RUNNER_TEMP/publisher.key" --publisher arottoly --out "$PACKAGE"
+          openidea-plugin check "$PACKAGE"
+          mkdir -p "$RUNNER_TEMP/index-in"
+          cp "$PACKAGE" "$RUNNER_TEMP/index-in/"
+          openidea-plugin index "$RUNNER_TEMP/index-in" \
+            --publisher arottoly --name arotto --key "$RUNNER_TEMP/publisher.key" \
+            --out "$RUNNER_TEMP/index.json"
+          rm -f "$RUNNER_TEMP/publisher.key"
+          sha256sum "$PACKAGE" | tee SHA256SUMS
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(cut -d' ' -f1 SHA256SUMS)"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## EasyApi ${VERSION}
+
+          OpenIDEA 0.1.56 (plugin API 1.19). Plugin id: arottoly.easyapi.
+
+          Install from disk with ${PACKAGE}, or from Settings › Plugins after the community marketplace listing for this version is merged.
+
+          ### Checksum
+
+          ${sha}  ${PACKAGE}
+
+          ### Known limits
+
+          - Context menus have one submenu level, so export and copy actions are separate commands.
+          - YApi's import API puts the token in the form body. OpenIDEA substitutes secrets in headers only, so each YApi upload asks for the token again.
+          - Declared secret names are fixed: apifox-token, yapi-token, apifox-admin, yapi-student, yapi-teacher.
+          - Editor click-through is not part of this workflow. cargo test and openidea-plugin check are.
+
+          See CHANGELOG.md on tag v${VERSION}.
+          EOF
+          gh release create "$GITHUB_REF_NAME" \
+            --title "EasyApi ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$PACKAGE" SHA256SUMS

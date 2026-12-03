@@ -1,0 +1,25 @@
+name: Bug report
+description: A parse, export, or upload result that does not match the source
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The Java you selected, the command you ran, and the result. Do not paste tokens or private source.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: EasyApi and OpenIDEA versions
+      placeholder: EasyApi 0.3.0, OpenIDEA 0.1.56
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true

@@ -1,10 +1,11 @@
 # EasyApi, built against OpenIDEA 0.1.56 (plugin API 1.19).
-id = "easyapi"
+id = "arottoly.easyapi"
 name = "EasyApi"
 version = "0.3.0"
 description = "Parses the Java method at the caret and copies, previews, exports, or uploads that API."
-authors = ["EasyApi contributors"]
+authors = ["arotto"]
 license = "Apache-2.0"
+homepage = "https://github.com/arottoly/openidea-easyapi"
 change-notes = "0.3.0 — Export profiles, upload strategies, Javadoc tags, example modes, Fields to TypeScript/YAML/Markdown/XML, copy path/URL/signature, inspect, Postman, Feign, and JAX-RS. Context menus are one level, which is what the SDK allows."
 categories = ["tools"]
 icon = "icon.svg"
@@ -246,181 +247,181 @@ title = "Migrate EasyYapi Rules"
 category = "EasyApi"
 
 # The SDK has one submenu level and no separator field. Items that do not apply
-# to the caret are hidden with plugin.easyapi.target, which the caret handler sets.
+# to the caret are hidden with plugin.arottoly.easyapi.target, which the caret handler sets.
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-default"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-apifox"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "upload-yapi"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi-json"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-openapi-yaml"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-markdown"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "export-postman"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "preview-api"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "call-api"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "generate-http"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-path"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-full-url"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-url"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-signature"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-curl"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-request-json"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-response-json"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-response-data"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-api-markdown"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-apifox"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-yapi"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'method'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'method'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "inspect-api"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target != 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target != 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-json"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-schema"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-typescript"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-yaml"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-markdown"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "fields-xml"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "preview-schema"
 submenu = "EasyApi"
-when = "editorLangId == java && plugin.easyapi.target == 'dto'"
+when = "editorLangId == java && plugin.arottoly.easyapi.target == 'dto'"
 
 [[contributes.menus]]
 menu = "projectView.context"

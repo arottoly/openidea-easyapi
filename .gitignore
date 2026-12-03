@@ -1,3 +1,8 @@
 /target
 /dist
 **/*.rs.bk
+
+# Publisher signing keys and built packages stay out of the repository.
+*.key
+*.oiplugin
+SHA256SUMS
