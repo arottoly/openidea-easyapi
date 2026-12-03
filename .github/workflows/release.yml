@@ -70,12 +70,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
           gh release download "$OPENIDEA_TAG" --repo l0ng-ai/openidea \
             -p openidea-plugin-linux-x86_64.gz -D "$RUNNER_TEMP"
-          gunzip -c "$RUNNER_TEMP/openidea-plugin-linux-x86_64.gz" > "$RUNNER_TEMP/openidea-plugin"
-          chmod +x "$RUNNER_TEMP/openidea-plugin"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          openidea-plugin --version | grep -F 'plugin API 1.19.0'
+          gunzip -c "$RUNNER_TEMP/openidea-plugin-linux-x86_64.gz" > "$HOME/.local/bin/openidea-plugin"
+          chmod +x "$HOME/.local/bin/openidea-plugin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/openidea-plugin" --version | grep -F 'plugin API 1.19.0'
 
       - name: Build, sign, and check
         env:
