@@ -8,7 +8,7 @@ EasyApi 是一款面向 Java 开发者的轻量级 OpenIDEA 接口导出插件�
 
 English: [README.md](README.md)
 
-插件 ID：`arottoly.easyapi`。版本 0.3.2。目标宿主是 OpenIDEA 0.1.56（插件 API 1.19）。
+插件 ID：`arottoly.easyapi`。版本 0.3.2。目标宿主是 OpenIDEA 0.1.57（插件 API 1.20）。
 
 ## 功能
 
@@ -26,7 +26,7 @@ English: [README.md](README.md)
 
 ## 安装
 
-需要 OpenIDEA 0.1.56，或任何实现插件 API 1.19 的构建。
+需要 OpenIDEA 0.1.57，或任何实现插件 API 1.20 的构建。
 
 社区市场上架 PR 被维护者合并之后，EasyApi 会出现在设置 › 插件 › 可用。在那之前，从 GitHub Release 安装签名包：
 
@@ -39,7 +39,7 @@ English: [README.md](README.md)
 openidea-plugin link
 ```
 
-`openidea-plugin` 必须是 0.1.56 的二进制，版本行包含 `plugin API 1.19.0`。用更新的 API 编出来的组件在 0.1.56 里加载不了。
+`openidea-plugin` 必须是 0.1.57 的二进制，版本行包含 `plugin API 1.20.0`。用更新的 API 编出来的组件在 0.1.57 里加载不了，这个 1.20 的包也不能装进 0.1.56。
 
 ## 使用
 

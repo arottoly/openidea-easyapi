@@ -8,7 +8,7 @@ It reads the Spring MVC, Feign, or Jakarta REST method at the caret and copies, 
 
 中文说明：[README.zh-CN.md](README.zh-CN.md)
 
-Plugin id: `arottoly.easyapi`. Version 0.3.2. Built for OpenIDEA 0.1.56 (plugin API 1.19).
+Plugin id: `arottoly.easyapi`. Version 0.3.2. Built for OpenIDEA 0.1.57 (plugin API 1.20).
 
 ## Features
 
@@ -26,7 +26,7 @@ Planned work is listed in [ROADMAP.md](ROADMAP.md). This README only describes w
 
 ## Install
 
-OpenIDEA 0.1.56 or another build that implements plugin API 1.19.
+OpenIDEA 0.1.57 or another build that implements plugin API 1.20.
 
 After a maintainer merges the community marketplace listing, EasyApi shows up under Settings › Plugins › Available. Until that listing is merged, install the signed package from the GitHub release:
 
@@ -39,7 +39,7 @@ From a checkout of this repository:
 openidea-plugin link
 ```
 
-`openidea-plugin` must be the 0.1.56 binary (`plugin API 1.19.0`). A component built against a newer API does not load in 0.1.56.
+`openidea-plugin` must be the 0.1.57 binary (`plugin API 1.20.0`). A component built against a newer API does not load in 0.1.57, and this 1.20 package does not load in 0.1.56.
 
 ## Quick start
 

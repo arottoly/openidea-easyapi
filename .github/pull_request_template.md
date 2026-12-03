@@ -5,7 +5,7 @@
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --all-targets -- -D warnings`
 - [ ] `cargo test`
-- [ ] `openidea-plugin build` and `openidea-plugin check` against OpenIDEA 0.1.56
+- [ ] `openidea-plugin build` and `openidea-plugin check` against OpenIDEA 0.1.57
 
 ## Notes
 

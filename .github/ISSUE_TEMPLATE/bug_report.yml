@@ -14,7 +14,7 @@ body:
     id: versions
     attributes:
       label: EasyApi and OpenIDEA versions
-      placeholder: EasyApi 0.3.0, OpenIDEA 0.1.56
+      placeholder: EasyApi 0.3.2, OpenIDEA 0.1.57
     validations:
       required: true
   - type: textarea

@@ -4,13 +4,13 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 
 ## 版本
 
-- 宿主：OpenIDEA **v0.1.56**。`plugin.toml` 的 `engines.openidea` 是 `^1.19`。
+- 宿主：OpenIDEA **v0.1.57**。`plugin.toml` 的 `engines.openidea` 是 `^1.20`。
 - 插件 ID 是 `arottoly.easyapi`。`host::set_context("target", ...)` 在菜单里写成 `plugin.arottoly.easyapi.target`。发布流程见 `docs/publishing.md`。签名私钥不进仓库。
-- WIT：`openidea:plugin@1.19.0`。SDK 依赖是 `openidea-plugin`，git tag `v0.1.56`。
-- 不要改到仓库 `main`。v0.1.57 起插件 API 是 1.20，用更新的 minor 编出来的组件在 0.1.56 中拒绝加载。
+- WIT：`openidea:plugin@1.20.0`。SDK 依赖是 `openidea-plugin`，git tag `v0.1.57`。
+- 不要改到仓库 `main`。用更新的 minor 编出来的组件在 0.1.57 中拒绝加载。1.20 的包也不能装进 0.1.56。
 - Rust edition 2024。工具链文件固定 stable，并带上 `wasm32-wasip2`、rustfmt、clippy。
 
-只使用该 tag 的 SDK 里真实存在的类型和方法。命令、编辑器、`host::fetch`、`host::secret_set`、`host::pick_many`、`host::open_content_tab`、`Project::{read_file, write_file, find_files}` 和 `EndpointsProvider` 都在 0.1.56 的 `sdk/rust/openidea-plugin` 中。
+只使用该 tag 的 SDK 里真实存在的类型和方法。命令、编辑器、`host::fetch`、`host::secret_set`、`host::pick_many`、`host::open_content_tab`、`Project::{read_file, write_file, find_files}` 和 `EndpointsProvider` 都在 0.1.57 的 `sdk/rust/openidea-plugin` 中。
 
 ## 模块
 
@@ -20,7 +20,7 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 | --- | --- |
 | `commands` | 菜单命令、批量选择、配置组上传、文件读写、HTTP Client 索引 |
 | `java` | Tree-sitter 语法、光标上下文、类型和 schema |
-| `spring` | 类路径和方法路径的拼接、动词交集，以及 JAX-RS 动词 |
+| `spring` | 类路径和方法路径的拼接、动词并集，以及 JAX-RS 动词 |
 | `model` | 各渠道共用的 `ApiFile` 和示例生成 |
 | `export` | OpenAPI、JSON、Markdown、cURL、`.http`、TypeScript、Postman、YAML、XML |
 | `integrations` | Apifox 与 YApi。令牌只走已声明的密钥名 |

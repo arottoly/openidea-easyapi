@@ -7,13 +7,13 @@ EasyApi is a single crate, `easy-api`, compiled to `wasm32-wasip2` and packed as
 | Piece | Version |
 | --- | --- |
 | Rust | 1.100.1 (`rust-toolchain.toml`) |
-| OpenIDEA / `openidea-plugin` | 0.1.56, plugin API 1.19.0 |
-| SDK crate | `openidea-plugin` git tag `v0.1.56` |
+| OpenIDEA / `openidea-plugin` | 0.1.57, plugin API 1.20.0 |
+| SDK crate | `openidea-plugin` git tag `v0.1.57` |
 | WASI SDK | 34.0 |
 | tree-sitter | 0.24.7 |
 | tree-sitter-java | 0.23.5 |
 
-Do not build with a newer `openidea-plugin`. The resulting component is rejected by OpenIDEA 0.1.56.
+Do not build with a newer `openidea-plugin`. The resulting component is rejected by OpenIDEA 0.1.57. A package built for plugin API 1.20 does not load in 0.1.56.
 
 ## Checks
 

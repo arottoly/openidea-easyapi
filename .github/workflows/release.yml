@@ -14,7 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  OPENIDEA_TAG: v0.1.56
+  OPENIDEA_TAG: v0.1.57
   WASI_SDK_VERSION: "34.0"
 
 jobs:
@@ -65,7 +65,7 @@ jobs:
           tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$archive"
           echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux" >> "$GITHUB_ENV"
 
-      - name: openidea-plugin 0.1.56
+      - name: openidea-plugin 0.1.57
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -76,7 +76,7 @@ jobs:
           gunzip -c "$RUNNER_TEMP/openidea-plugin-linux-x86_64.gz" > "$HOME/.local/bin/openidea-plugin"
           chmod +x "$HOME/.local/bin/openidea-plugin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/openidea-plugin" --version | grep -F 'plugin API 1.19.0'
+          "$HOME/.local/bin/openidea-plugin" --version | grep -F 'plugin API 1.20.0'
 
       - name: Build, sign, and check
         env:
@@ -110,7 +110,7 @@ jobs:
           {
             echo "## EasyApi ${VERSION}"
             echo
-            echo "OpenIDEA 0.1.56 (plugin API 1.19). Plugin id: arottoly.easyapi."
+            echo "OpenIDEA 0.1.57 (plugin API 1.20). Plugin id: arottoly.easyapi."
             echo
             echo "Install from disk with ${PACKAGE}, or from Settings › Plugins after the community marketplace listing for this version is merged."
             echo

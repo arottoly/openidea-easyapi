@@ -6,7 +6,7 @@ EasyApi is one Rust crate. Parse once, then export. Do not add an API workbench,
 
 - Rust 1.100.1, as pinned in `rust-toolchain.toml`, with the `wasm32-wasip2` target, rustfmt, and clippy.
 - WASI SDK 34.0 for the Tree-sitter C parser. Set `WASI_SDK_PATH` to the extracted SDK.
-- `openidea-plugin` from the OpenIDEA **v0.1.56** release. `openidea-plugin --version` must contain `plugin API 1.19.0`.
+- `openidea-plugin` from the OpenIDEA **v0.1.57** release. `openidea-plugin --version` must contain `plugin API 1.20.0`.
 
 ```bash
 cargo test
@@ -21,7 +21,7 @@ openidea-plugin check
 ## What to keep stable
 
 - Plugin id `arottoly.easyapi`. Menu `when` clauses use `plugin.arottoly.easyapi.target`. `host::set_context` still passes the short key `target`.
-- OpenIDEA 0.1.56 / plugin API 1.19. Do not bump the SDK git tag to `main`.
+- OpenIDEA 0.1.57 / plugin API 1.20. Do not bump the SDK git tag to `main`.
 - `tree-sitter = "=0.24.7"` and `tree-sitter-java = "=0.23.5"`.
 - Declared secret names. Do not write tokens into YAML, logs, the clipboard, cURL, or `.http` files.
 - Existing `.easy-api.yaml` keys. A missing key and an explicit empty value are different.

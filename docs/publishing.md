@@ -26,7 +26,7 @@ The publisher id is the GitHub login `arottoly`. The plugin id is `arottoly.easy
    git push github v0.3.1
    ```
 
-5. The Release workflow runs the tests, builds the wasm component with OpenIDEA 0.1.56 and WASI SDK 34, signs `arottoly.easyapi-<version>.oiplugin`, checks it, and creates the GitHub release with `SHA256SUMS`.
+5. The Release workflow runs the tests, builds the wasm component with OpenIDEA 0.1.57 and WASI SDK 34, signs `arottoly.easyapi-<version>.oiplugin`, checks it, and creates the GitHub release with `SHA256SUMS`.
 6. Download the release asset and confirm its SHA-256 matches `SHA256SUMS`. Do not reuse a hash from a package built somewhere else.
 7. On a fork of `l0ng-ai/openidea-plugins`, add a `[[versions]]` table to `plugins/arottoly.easyapi.toml`. Keep the older versions. Open a pull request. The marketplace CI downloads the asset, checks the hash, runs `openidea-plugin check`, and verifies the signature.
 

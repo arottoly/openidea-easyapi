@@ -14,4 +14,4 @@ The publisher signing key is an Ed25519 seed used to sign `.oiplugin` packages. 
 
 ## Supported versions
 
-Security fixes target the current release and OpenIDEA 0.1.56 (plugin API 1.19). A package built for a newer plugin API does not load there.
+Security fixes target the current release and OpenIDEA 0.1.57 (plugin API 1.20). A package built for a newer plugin API does not load there.
