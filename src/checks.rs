@@ -824,4 +824,82 @@ fn returned_upload_urls_require_an_allowed_host() {
         ),
         Some("https://yapi.example.com/project/22".into())
     );
+    assert!(!present::remote_link_allowed(
+        "https://evil.example/phish",
+        &["https://yapi.example.com"]
+    ));
+    assert!(present::remote_link_allowed(
+        "https://app.apifox.com/p/1",
+        &[]
+    ));
+}
+
+#[test]
+fn jaxrs_context_injection_is_ignored() {
+    let source = r#"
+import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.*;
+@Path("/secure")
+class SecureResource {
+    @GET
+    String me(@Context SecurityContext security, @QueryParam("q") String q) {
+        return q;
+    }
+}
+"#;
+    let api = parse(source);
+    let op = &api.operations[0];
+    assert!(
+        op.parameters
+            .iter()
+            .all(|parameter| parameter.name != "security" && parameter.name != "SecurityContext"),
+        "{:?}",
+        op.parameters
+    );
+    assert_eq!(op.parameters.len(), 1);
+    assert_eq!(op.parameters[0].name, "q");
+}
+
+#[test]
+fn curl_multipart_and_cookies_use_real_names() {
+    let multipart = r#"
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+@RestController
+class FileController {
+    @PostMapping("/file")
+    void upload(@RequestPart("avatar") MultipartFile avatar, @RequestPart("note") String note) {}
+}
+"#;
+    let api = parse(multipart);
+    let curl = crate::export::curl(&api.operations[0], &api, &[]);
+    assert!(curl.contains("-F 'avatar=@./avatar.bin'"), "{curl}");
+    assert!(curl.contains("-F 'note="), "{curl}");
+    assert!(!curl.contains("-F 'file=@./file.bin'"), "{curl}");
+    assert!(!curl.contains("Content-Type: multipart"), "{curl}");
+
+    let cookie = r#"
+import jakarta.ws.rs.*;
+@Path("/me")
+class MeResource {
+    @GET
+    String me(@CookieParam("sid") String sid) { return sid; }
+}
+"#;
+    let api = parse(cookie);
+    let curl = crate::export::curl(&api.operations[0], &api, &[]);
+    let http = http_request(&api.operations[0], &api, &[]);
+    assert!(curl.contains("Cookie: sid="), "{curl}");
+    assert!(http.contains("Cookie: sid="), "{http}");
+    let collection: serde_json::Value =
+        serde_json::from_str(&postman_collection(&api)).unwrap();
+    let headers = collection["item"][0]["item"][0]["request"]["header"]
+        .as_array()
+        .unwrap();
+    assert!(
+        headers.iter().any(|header| {
+            header["key"] == "Cookie" && header["value"].as_str().unwrap_or("").contains("sid=")
+        }),
+        "{headers:?}"
+    );
 }

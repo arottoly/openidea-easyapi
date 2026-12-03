@@ -388,6 +388,11 @@ fn walk_url(value: &Value, found: &mut Option<String>, allowed_bases: &[&str]) {
     }
 }
 
+/// Whether a saved or returned remote link may be opened or remembered.
+pub fn remote_link_allowed(url: &str, allowed_bases: &[&str]) -> bool {
+    url_host_allowed(url, allowed_bases)
+}
+
 fn url_host_allowed(url: &str, allowed_bases: &[&str]) -> bool {
     let Some(host) = url_host(url) else {
         return false;

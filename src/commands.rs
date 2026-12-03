@@ -895,6 +895,7 @@ fn inspect(ctx: &Invocation) -> Result<Option<String>, Error> {
 
 fn open_remote(ctx: &Invocation) -> Result<Option<String>, Error> {
     let api = parse_selection(ctx)?;
+    let config = load_config(ctx);
     let Some(operation) = one(&api, false)? else {
         return Ok(None);
     };
@@ -912,6 +913,15 @@ fn open_remote(ctx: &Invocation) -> Result<Option<String>, Error> {
     } else {
         operation.paths.clone()
     };
+    let mut allowed = vec![api.server.as_str(), config.server.as_str()];
+    if !config.yapi_server.is_empty() {
+        allowed.push(config.yapi_server.as_str());
+    }
+    for profile in &config.profiles {
+        if !profile.server.is_empty() {
+            allowed.push(profile.server.as_str());
+        }
+    }
     for verb in &verbs {
         for path in &paths {
             let Some(url) = host::storage::get(&format!("easyapi.link:{verb} {path}"))? else {
@@ -919,6 +929,12 @@ fn open_remote(ctx: &Invocation) -> Result<Option<String>, Error> {
             };
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return Err("The saved remote link is not an http(s) URL.".into());
+            }
+            if !crate::present::remote_link_allowed(&url, &allowed) {
+                return Err(
+                    "The saved remote link is not on Apifox or a configured YApi/server host."
+                        .into(),
+                );
             }
             host::open_url(&url)?;
             return Ok(Some(url));

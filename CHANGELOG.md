@@ -16,6 +16,9 @@
 - JAX-RS 的 `@CookieParam` / `@FormParam` 分别进 Cookie 与表单 body，不再落到 query。
 - 配置里的 base URL 拒绝查询串；flow-style 映射会报错而不是静默忽略。
 - 上传后保存的远程链接只接受 Apifox 或配置过的 YApi 主机。
+- cURL 的 multipart 使用真实字段名；Cookie 参数进入 cURL / `.http` / Postman。
+- 打开远程链接时再次校验主机白名单，避免打开已保存的可疑地址。
+- JAX-RS `@Context` 注入参数不再被当成 query。
 
 ## 0.3.2
 

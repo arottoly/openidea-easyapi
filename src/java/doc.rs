@@ -1450,7 +1450,10 @@ fn bind_param(
         || param.annotations.iter().any(|name| {
             matches!(
                 name.as_str(),
-                "AuthenticationPrincipal" | "RequestAttribute" | "SessionAttribute"
+                "AuthenticationPrincipal"
+                    | "RequestAttribute"
+                    | "SessionAttribute"
+                    | "Context"
             )
         })
     {

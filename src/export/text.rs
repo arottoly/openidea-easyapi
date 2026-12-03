@@ -315,7 +315,13 @@ fn curl_one(
         }
     }
     if operation.authenticated {
-        lines.push("  -H 'Authorization: Bearer '".into());
+        lines.push("  -H 'Authorization: Bearer {{token}}'".into());
+    }
+    if let Some(cookie) = cookie_header(operation, api) {
+        lines.push(format!(
+            "  -H 'Cookie: {}'",
+            cookie.replace('\'', "'\\''")
+        ));
     }
     if let Some(body) = &operation.body {
         let content = if operation.body_content.is_empty() {
@@ -323,13 +329,15 @@ fn curl_one(
         } else {
             operation.body_content.as_str()
         };
-        lines.push(format!(
-            "  -H 'Content-Type: {}'",
-            content.replace('\'', "'\\''")
-        ));
         if content.contains("multipart") {
-            lines.push("  -F 'file=@./file.bin'".into());
+            for part in curl_multipart_parts(body, api) {
+                lines.push(format!("  -F '{}'", part.replace('\'', "'\\''")));
+            }
         } else {
+            lines.push(format!(
+                "  -H 'Content-Type: {}'",
+                content.replace('\'', "'\\''")
+            ));
             lines.push(format!(
                 "  -d '{}'",
                 json_example(body, api).replace('\'', "'\\''")
@@ -337,6 +345,59 @@ fn curl_one(
         }
     }
     lines.join(" \\\n")
+}
+
+fn curl_multipart_parts(schema: &Schema, api: &ApiFile) -> Vec<String> {
+    let Schema::Inline(inline) = schema else {
+        return vec!["body=@./body.bin".into()];
+    };
+    let SchemaBody::Object { fields } = &inline.body else {
+        return vec!["body=@./body.bin".into()];
+    };
+    if fields.is_empty() {
+        return vec!["file=@./file.bin".into()];
+    }
+    fields
+        .iter()
+        .map(|field| {
+            let file = matches!(
+                &field.schema,
+                Schema::Inline(inner) if inner.constraints.format.as_deref() == Some("binary")
+            );
+            if file {
+                format!("{}=@./{}.bin", field.name, field.name)
+            } else {
+                format!(
+                    "{}={}",
+                    field.name,
+                    scalar_sample(&field.schema, api, &field.name)
+                        .replace('\\', "\\\\")
+                        .replace(';', "\\;")
+                        .replace('\'', "'\\''")
+                )
+            }
+        })
+        .collect()
+}
+
+fn cookie_header(operation: &Operation, api: &ApiFile) -> Option<String> {
+    let cookies: Vec<String> = operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == ParamIn::Cookie)
+        .map(|parameter| {
+            format!(
+                "{}={}",
+                parameter.name,
+                scalar_sample(&parameter.schema, api, &parameter.name)
+            )
+        })
+        .collect();
+    if cookies.is_empty() {
+        None
+    } else {
+        Some(cookies.join("; "))
+    }
 }
 
 fn write_headers(
@@ -364,6 +425,9 @@ fn write_headers(
     }
     if operation.authenticated {
         out.push_str("Authorization: Bearer {{token}}\n");
+    }
+    if let Some(cookie) = cookie_header(operation, api) {
+        out.push_str(&format!("Cookie: {cookie}\n"));
     }
 }
 

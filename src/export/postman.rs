@@ -81,6 +81,19 @@ fn request_item(
             }));
         }
     }
+    let cookies: Vec<String> = operation
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.location == ParamIn::Cookie)
+        .map(|parameter| format!("{}=", parameter.name))
+        .collect();
+    if !cookies.is_empty() {
+        headers.push(json!({
+            "key": "Cookie",
+            "value": cookies.join("; "),
+            "description": "cookie parameters",
+        }));
+    }
     let segments: Vec<&str> = path
         .split('/')
         .filter(|segment| !segment.is_empty())

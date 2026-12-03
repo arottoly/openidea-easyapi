@@ -439,7 +439,10 @@ fn yaml_key(key: &str) -> String {
     {
         key.to_owned()
     } else {
-        format!("\"{}\"", key.replace('"', "\\\""))
+        format!(
+            "\"{}\"",
+            key.replace('\\', "\\\\").replace('"', "\\\"")
+        )
     }
 }
 
