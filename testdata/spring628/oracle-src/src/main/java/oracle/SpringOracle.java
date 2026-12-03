@@ -134,6 +134,32 @@ public final class SpringOracle {
 				{"/**/foo", "/bar"},
 				{"/{*path}", "/x"},
 				{"/files/{*path}", "/extra"},
+				{"/foo/{*path}", ""},
+				{"/foo", "/{*path}"},
+				{"/{*a}", "/{*b}"},
+				{"/{hotel}/booking", "{booking}"},
+				{"/{hotel}/booking", "/{booking}"},
+				{"/customer*", "/customer"},
+				{"/customer*", "/-id"},
+				{"/{filename:\\w+}.jsp", "/test"},
+				{"/resources/**", "file.js"},
+				{"/resources/**", "/file.js"},
+				{"/{id}/edit", "/go"},
+				{"/api/v{version:\\d+}", "/users"},
+				{"/shops/{shopId}", "/items/{itemId}"},
+				{"/a/{*path}", "/b"},
+				{"/**", "/a/b"},
+				{"/*", "/a/b/c"},
+				{"/static/**", "/**"},
+				{"/{*path}", ""},
+				{"", "/{*path}"},
+				{"/files/{*path}", ""},
+				{"/one/{two}/three", "/four"},
+				{"/*.do", "/test.do"},
+				{"/*.do", "/test.*"},
+				{"/*.do", "/*.jsp"},
+				{"/spring/*/test", "/other"},
+				{"/{x}.{y}", "/a.b"},
 		};
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (String[] pair : cases) {
@@ -195,9 +221,17 @@ public final class SpringOracle {
 		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {}, "consumes"));
 		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {"application/json"}, "consumes"));
 		rows.add(mediaRow(new String[] {}, new String[] {"application/json"}, "consumes"));
+		rows.add(mediaRow(new String[] {}, new String[] {}, "consumes"));
+		rows.add(mediaRow(new String[] {"application/xml", "text/xml"}, new String[] {"application/json"}, "consumes"));
+		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {"application/xml", "application/json"}, "consumes"));
+		rows.add(mediaRow(new String[] {"text/plain;charset=UTF-8"}, new String[] {}, "consumes"));
 		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {}, "produces"));
 		rows.add(mediaRow(new String[] {"application/xml"}, new String[] {"application/json"}, "produces"));
 		rows.add(mediaRow(new String[] {}, new String[] {"text/plain"}, "produces"));
+		rows.add(mediaRow(new String[] {}, new String[] {}, "produces"));
+		rows.add(mediaRow(new String[] {"application/xml", "text/xml"}, new String[] {"application/json"}, "produces"));
+		rows.add(mediaRow(new String[] {"text/plain;charset=UTF-8"}, new String[] {}, "produces"));
+		rows.add(mediaRow(new String[] {"application/json"}, new String[] {"text/plain;charset=UTF-8"}, "produces"));
 		return rows;
 	}
 
@@ -267,6 +301,24 @@ public final class SpringOracle {
 		rows.add(infoRow("params-headers-union",
 				RequestMappingInfo.paths("/secure").params("token").headers("X-Tenant").build(),
 				RequestMappingInfo.paths("/item").methods(RequestMethod.GET).params("id").headers("X-Trace").build()));
+		rows.add(infoRow("head-options-trace",
+				RequestMappingInfo.paths("/verbs").methods(RequestMethod.HEAD, RequestMethod.OPTIONS).build(),
+				RequestMappingInfo.paths("/meta").methods(RequestMethod.TRACE).build()));
+		rows.add(infoRow("trailing-slash-cartesian",
+				RequestMappingInfo.paths("/one/", "/two").build(),
+				RequestMappingInfo.paths("three/", "/four").methods(RequestMethod.GET).build()));
+		rows.add(infoRow("regex-path",
+				RequestMappingInfo.paths("/files").build(),
+				RequestMappingInfo.paths("/{id:[0-9]+}").methods(RequestMethod.GET).build()));
+		rows.add(infoRow("remainder-path",
+				RequestMappingInfo.paths("/files").build(),
+				RequestMappingInfo.paths("/{*path}").methods(RequestMethod.GET).build()));
+		rows.add(infoRow("empty-method-array",
+				RequestMappingInfo.paths("/api").methods().build(),
+				RequestMappingInfo.paths("/any").methods().build()));
+		rows.add(infoRow("negated-params",
+				RequestMappingInfo.paths("/flags").params("!debug").build(),
+				RequestMappingInfo.paths("/run").methods(RequestMethod.POST).params("env").build()));
 		return rows;
 	}
 
@@ -459,6 +511,41 @@ public final class SpringOracle {
 		@Bean
 		CombineControllers.ClassGetMethodEmptyRequestMapping classGetMethodEmptyRequestMapping() {
 			return new CombineControllers.ClassGetMethodEmptyRequestMapping();
+		}
+
+		@Bean
+		CombineControllers.MediaTypeConstants mediaTypeConstants() {
+			return new CombineControllers.MediaTypeConstants();
+		}
+
+		@Bean
+		CombineControllers.MultiProduces multiProduces() {
+			return new CombineControllers.MultiProduces();
+		}
+
+		@Bean
+		CombineControllers.NegatedParams negatedParams() {
+			return new CombineControllers.NegatedParams();
+		}
+
+		@Bean
+		CombineControllers.CharsetProduces charsetProduces() {
+			return new CombineControllers.CharsetProduces();
+		}
+
+		@Bean
+		CombineControllers.NestedPathVars nestedPathVars() {
+			return new CombineControllers.NestedPathVars();
+		}
+
+		@Bean
+		CombineControllers.VersionPath versionPath() {
+			return new CombineControllers.VersionPath();
+		}
+
+		@Bean
+		CombineControllers.FormUrlEncoded formUrlEncoded() {
+			return new CombineControllers.FormUrlEncoded();
 		}
 	}
 }

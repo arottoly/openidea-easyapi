@@ -23,6 +23,8 @@
 - 非 profile 上传不再丢掉 `contextPath`。
 - `MediaType.*_VALUE` 会解析成真实媒体类型；multipart `.http` 会覆盖配置里的 Content-Type。
 - YAML 会给数字、日期和 `TRUE` 这类标量加引号；TypeScript enum 避开保留字。
+- Spring 6.2.8 对照集扩展到更多路径合并、媒体类型与 HandlerMapping（含 MediaType 常量、多 produces、表单 consumes、嵌套路径变量）。
+- 与路径变量同名的未注解简单参数不再重复导出为 query；多 produces / 空表单 consumes 会警告并保留可导出契约。
 
 ## 0.3.2
 

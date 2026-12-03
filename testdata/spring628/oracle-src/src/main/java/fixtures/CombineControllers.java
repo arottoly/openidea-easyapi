@@ -1,5 +1,6 @@
 package fixtures;
 
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -8,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -274,6 +276,79 @@ public final class CombineControllers {
 	public static class ClassGetMethodEmptyRequestMapping {
 		@RequestMapping
 		public String bareGet() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/mt", consumes = MediaType.APPLICATION_XML_VALUE, produces = MediaType.APPLICATION_XML_VALUE)
+	public static class MediaTypeConstants {
+		@PostMapping(path = "/xml")
+		public String inheritConstants(@RequestBody String body) {
+			return body;
+		}
+
+		@PostMapping(path = "/json", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+		public String overrideConstants(@RequestBody String body) {
+			return body;
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/multi", produces = {MediaType.APPLICATION_XML_VALUE, MediaType.TEXT_XML_VALUE})
+	public static class MultiProduces {
+		@GetMapping(path = "/all")
+		public String all() {
+			return "ok";
+		}
+
+		@GetMapping(path = "/plain", produces = MediaType.TEXT_PLAIN_VALUE)
+		public String plain() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/flags", params = "!debug")
+	public static class NegatedParams {
+		@PostMapping(path = "/run", params = "env")
+		public String run() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/text", produces = "text/plain;charset=UTF-8")
+	public static class CharsetProduces {
+		@GetMapping("/note")
+		public String note() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/shops/{shopId}")
+	public static class NestedPathVars {
+		@GetMapping("/items/{itemId}")
+		public String item(String shopId, String itemId) {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/api/v{version:\\d+}")
+	public static class VersionPath {
+		@GetMapping("/users")
+		public String users(String version) {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/form", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+	public static class FormUrlEncoded {
+		@PostMapping("/submit")
+		public String submit() {
 			return "ok";
 		}
 	}

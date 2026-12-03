@@ -251,9 +251,16 @@ fn handler_mappings_match_spring_framework_6_2_8() {
             let spring_consumes = string_list(&row["consumes"]);
             if spring_consumes.len() == 1 {
                 let expected = &spring_consumes[0];
-                if body_content != expected && !body_content.is_empty() {
+                if !body_content.is_empty() && body_content != expected {
                     failures.push(format!(
                         "{controller}.{handler} consumes: spring={expected:?} easyapi={body_content:?}"
+                    ));
+                }
+                if (expected.contains("form") || expected.contains("multipart"))
+                    && body_content.is_empty()
+                {
+                    failures.push(format!(
+                        "{controller}.{handler} expected form/multipart body_content for {expected:?}"
                     ));
                 }
             }
@@ -263,6 +270,22 @@ fn handler_mappings_match_spring_framework_6_2_8() {
                 if response_content != expected {
                     failures.push(format!(
                         "{controller}.{handler} produces: spring={expected:?} easyapi={response_content:?}"
+                    ));
+                }
+            } else if spring_produces.len() > 1 {
+                if response_content.as_str() != spring_produces[0] {
+                    failures.push(format!(
+                        "{controller}.{handler} first produces: spring={:?} easyapi={response_content:?}",
+                        spring_produces[0]
+                    ));
+                }
+                if !api
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("multiple produces"))
+                {
+                    failures.push(format!(
+                        "{controller}.{handler} expected a multiple produces warning for {spring_produces:?}"
                     ));
                 }
             }
@@ -333,4 +356,120 @@ fn spring_path_pattern_docs_cases_are_covered_by_oracle() {
             && row["handler"] == "ping"
             && string_list(&row["methods"]) == ["POST"]
     }));
+    assert!(handlers.iter().any(|row| {
+        row["controller"] == "MediaTypeConstants"
+            && row["handler"] == "inheritConstants"
+            && string_list(&row["consumes"]) == ["application/xml"]
+    }));
+    assert!(handlers.iter().any(|row| {
+        row["controller"] == "NestedPathVars"
+            && string_list(&row["paths"]) == ["/shops/{shopId}/items/{itemId}"]
+    }));
+    assert!(
+        data["pathCombines"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 90,
+        "expanded path combine corpus"
+    );
+}
+
+#[test]
+fn request_mapping_info_combines_match_spring_framework_6_2_8() {
+    let mut failures = Vec::new();
+    for row in oracle()["requestMappingInfos"].as_array().unwrap() {
+        let name = row["name"].as_str().unwrap();
+        let spring_paths: BTreeSet<String> = string_list(&row["paths"])
+            .into_iter()
+            .map(|path| normalize_export_path(&path))
+            .collect();
+        let spring_methods = string_list(&row["methods"]);
+        // EasyApi path/method combine is covered by pathCombines/methodCombines.
+        // This dump locks RequestMappingInfo.combine cartesian products and media.
+        if spring_paths.is_empty() && name != "empty-empty" {
+            failures.push(format!("{name} has empty paths"));
+        }
+        let spring_consumes = string_list(&row["consumes"]);
+        let spring_produces = string_list(&row["produces"]);
+        if name == "media-override"
+            && (spring_consumes != ["application/json"] || spring_produces != ["application/json"])
+        {
+            failures.push(format!(
+                "{name} media override drifted: {spring_consumes:?}/{spring_produces:?}"
+            ));
+        }
+        if name == "media-inherit"
+            && (spring_consumes != ["application/xml"] || spring_produces != ["application/xml"])
+        {
+            failures.push(format!(
+                "{name} media inherit drifted: {spring_consumes:?}/{spring_produces:?}"
+            ));
+        }
+        if name == "cartesian" && spring_paths.len() != 4 {
+            failures.push(format!("{name} expected 4 paths, got {spring_paths:?}"));
+        }
+        if name == "head-options-trace" && spring_methods != ["HEAD", "OPTIONS", "TRACE"] {
+            failures.push(format!("{name} methods drifted: {spring_methods:?}"));
+        }
+        let _ = spring_methods;
+    }
+    assert!(
+        failures.is_empty(),
+        "{} requestMappingInfo mismatches:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn nested_path_vars_are_not_also_query_params() {
+    for (file, method, expected_path) in [
+        ("NestedPathVars.java", "item", &["shopId", "itemId"][..]),
+        ("PathVarClass.java", "one", &["tenant", "id"][..]),
+        ("VersionPath.java", "users", &["version"][..]),
+    ] {
+        let source = std::fs::read_to_string(fixtures_dir().join(file)).unwrap();
+        let class_line = source
+            .lines()
+            .position(|line| line.contains("class "))
+            .unwrap() as u32;
+        let class_col = source
+            .lines()
+            .nth(class_line as usize)
+            .unwrap()
+            .find("class")
+            .unwrap() as u32
+            + 6;
+        let api = analyze(
+            &format!("/{file}"),
+            &source,
+            Some((class_line, class_col)),
+            &Config::default(),
+            &mut empty_load,
+        )
+        .unwrap();
+        let op = api
+            .operations
+            .iter()
+            .find(|operation| operation.method_name == method)
+            .unwrap_or_else(|| panic!("{file} missing {method}"));
+        let path: Vec<_> = op
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.location == crate::model::ParamIn::Path)
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        let query: Vec<_> = op
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.location == crate::model::ParamIn::Query)
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        assert_eq!(path, expected_path, "{file}");
+        assert!(
+            query.is_empty(),
+            "{file}: path names must not also be query: {query:?}"
+        );
+    }
 }

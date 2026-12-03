@@ -835,6 +835,58 @@ fn returned_upload_urls_require_an_allowed_host() {
 }
 
 #[test]
+fn spring_fixture_exports_match_media_and_form_contracts() {
+    let media = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/spring628/fixtures/MediaTypeConstants.java"),
+    )
+    .unwrap();
+    let api = analyze(
+        "/MediaTypeConstants.java",
+        &media,
+        Some((5, 6)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let inherit = api
+        .operations
+        .iter()
+        .find(|operation| operation.method_name == "inheritConstants")
+        .unwrap();
+    assert_eq!(inherit.body_content, "application/xml");
+    assert_eq!(inherit.response_content, "application/xml");
+    let doc = openapi_json(&api);
+    assert!(doc.contains("application/xml"), "{doc}");
+    let curl = crate::export::curl(inherit, &api, &[]);
+    assert!(curl.contains("Content-Type: application/xml"), "{curl}");
+
+    let form = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/spring628/fixtures/FormUrlEncoded.java"),
+    )
+    .unwrap();
+    let api = analyze(
+        "/FormUrlEncoded.java",
+        &form,
+        Some((4, 6)),
+        &Config::default(),
+        &mut empty_load,
+    )
+    .unwrap();
+    let submit = &api.operations[0];
+    assert_eq!(submit.body_content, "application/x-www-form-urlencoded");
+    assert!(submit.body.is_some());
+    assert!(
+        api.warnings
+            .iter()
+            .any(|warning| warning.contains("empty form body")),
+        "{:?}",
+        api.warnings
+    );
+}
+
+#[test]
 fn jaxrs_context_injection_is_ignored() {
     let source = r#"
 import jakarta.ws.rs.*;

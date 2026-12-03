@@ -10,6 +10,10 @@
 
 EasyApi compares against that dump in `src/spring_oracle.rs`.
 
+Current dump sizes (regenerate to refresh): about **98** path combines, **56** method combines, **14** media combines, **16** `RequestMappingInfo` combines, **42** handler mappings.
+
+Coverage includes MediaType constants, multi-produces, negated params, charset produces, nested path variables, versioned regex paths, and form-urlencoded consumes.
+
 ## Regenerate
 
 Requires JDK 21 and Maven.

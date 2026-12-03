@@ -1271,6 +1271,7 @@ fn operation_of(
     }
     synthesize_path_params(&paths, &mut parameters);
     apply_template_patterns(&mut parameters, &templates);
+    drop_query_params_shadowed_by_path(&mut parameters);
     for (name, _) in &world.config.headers {
         // Keep the configured header name on the operation, but never put the
         // header value into exported docs. Values often hold secrets.
@@ -1296,6 +1297,34 @@ fn operation_of(
         } else {
             body_content = "application/json".into();
         }
+    }
+    if body.is_none()
+        && let Some(media) = consumes
+            .iter()
+            .find(|media| media.contains("form") || media.contains("multipart"))
+    {
+        body_content = media.clone();
+        body = Some(Schema::inline(SchemaBody::Object { fields: vec![] }));
+        warn(
+            built,
+            format!(
+                "consumes `{media}` but no form fields were bound; exporting an empty form body"
+            ),
+        );
+    }
+    let media_produces: Vec<&String> = produces.iter().filter(|media| media.contains('/')).collect();
+    if media_produces.len() > 1 {
+        warn(
+            built,
+            format!(
+                "multiple produces {:?}; exporting {}",
+                media_produces
+                    .iter()
+                    .map(|media| media.as_str())
+                    .collect::<Vec<_>>(),
+                media_produces[0]
+            ),
+        );
     }
     let (response, response_content) = response_of(world, built, method, produces);
     let path_for_category = urls
@@ -1749,28 +1778,39 @@ fn same_signature(left: &JMethod, right: &JMethod) -> bool {
 
 fn synthesize_path_params(paths: &[String], parameters: &mut Vec<Parameter>) {
     for path in paths {
-        let mut rest = path.as_str();
-        while let Some(start) = rest.find('{') {
-            rest = &rest[start + 1..];
-            let Some(end) = rest.find('}') else { break };
-            let name = &rest[..end];
-            rest = &rest[end + 1..];
-            if name.is_empty()
-                || parameters
-                    .iter()
-                    .any(|parameter| parameter.location == ParamIn::Path && parameter.name == name)
-            {
+        let (_, variables) = crate::spring::split_template(path);
+        for variable in variables {
+            if parameters.iter().any(|parameter| {
+                parameter.location == ParamIn::Path && parameter.name == variable.name
+            }) {
                 continue;
             }
             parameters.push(Parameter {
-                name: name.to_owned(),
+                name: variable.name,
                 location: ParamIn::Path,
                 required: true,
-                description: String::new(),
+                description: if variable.remainder {
+                    "captures the remainder of the path".into()
+                } else {
+                    String::new()
+                },
                 schema: Schema::string(),
             });
         }
     }
+}
+
+/// Unannotated simple parameters become query params, but a name that already
+/// appears in the path template is a path variable for the exported contract.
+fn drop_query_params_shadowed_by_path(parameters: &mut Vec<Parameter>) {
+    let path_names: BTreeSet<String> = parameters
+        .iter()
+        .filter(|parameter| parameter.location == ParamIn::Path)
+        .map(|parameter| parameter.name.clone())
+        .collect();
+    parameters.retain(|parameter| {
+        !(parameter.location == ParamIn::Query && path_names.contains(&parameter.name))
+    });
 }
 
 fn expand_query(

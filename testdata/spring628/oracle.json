@@ -360,6 +360,136 @@
     "methodPath" : "/extra",
     "ok" : false,
     "error" : "PatternParseException: Expected close capture character after variable name }"
+  }, {
+    "classPath" : "/foo/{*path}",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : "/foo/{*path}"
+  }, {
+    "classPath" : "/foo",
+    "methodPath" : "/{*path}",
+    "ok" : true,
+    "path" : "/foo/{*path}"
+  }, {
+    "classPath" : "/{*a}",
+    "methodPath" : "/{*b}",
+    "ok" : false,
+    "error" : "PatternParseException: Expected close capture character after variable name }"
+  }, {
+    "classPath" : "/{hotel}/booking",
+    "methodPath" : "{booking}",
+    "ok" : true,
+    "path" : "/{hotel}/booking/{booking}"
+  }, {
+    "classPath" : "/{hotel}/booking",
+    "methodPath" : "/{booking}",
+    "ok" : true,
+    "path" : "/{hotel}/booking/{booking}"
+  }, {
+    "classPath" : "/customer*",
+    "methodPath" : "/customer",
+    "ok" : true,
+    "path" : "/customer"
+  }, {
+    "classPath" : "/customer*",
+    "methodPath" : "/-id",
+    "ok" : true,
+    "path" : "/customer*/-id"
+  }, {
+    "classPath" : "/{filename:\\w+}.jsp",
+    "methodPath" : "/test",
+    "ok" : true,
+    "path" : "/{filename:\\w+}.jsp/test"
+  }, {
+    "classPath" : "/resources/**",
+    "methodPath" : "file.js",
+    "ok" : true,
+    "path" : "/resources/file.js"
+  }, {
+    "classPath" : "/resources/**",
+    "methodPath" : "/file.js",
+    "ok" : true,
+    "path" : "/resources/file.js"
+  }, {
+    "classPath" : "/{id}/edit",
+    "methodPath" : "/go",
+    "ok" : true,
+    "path" : "/{id}/edit/go"
+  }, {
+    "classPath" : "/api/v{version:\\d+}",
+    "methodPath" : "/users",
+    "ok" : true,
+    "path" : "/api/v{version:\\d+}/users"
+  }, {
+    "classPath" : "/shops/{shopId}",
+    "methodPath" : "/items/{itemId}",
+    "ok" : true,
+    "path" : "/shops/{shopId}/items/{itemId}"
+  }, {
+    "classPath" : "/a/{*path}",
+    "methodPath" : "/b",
+    "ok" : false,
+    "error" : "PatternParseException: Expected close capture character after variable name }"
+  }, {
+    "classPath" : "/**",
+    "methodPath" : "/a/b",
+    "ok" : true,
+    "path" : "/a/b"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "/a/b/c",
+    "ok" : true,
+    "path" : "/a/b/c"
+  }, {
+    "classPath" : "/static/**",
+    "methodPath" : "/**",
+    "ok" : true,
+    "path" : "/static/**"
+  }, {
+    "classPath" : "/{*path}",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : "/{*path}"
+  }, {
+    "classPath" : "",
+    "methodPath" : "/{*path}",
+    "ok" : true,
+    "path" : "/{*path}"
+  }, {
+    "classPath" : "/files/{*path}",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : "/files/{*path}"
+  }, {
+    "classPath" : "/one/{two}/three",
+    "methodPath" : "/four",
+    "ok" : true,
+    "path" : "/one/{two}/three/four"
+  }, {
+    "classPath" : "/*.do",
+    "methodPath" : "/test.do",
+    "ok" : true,
+    "path" : "/test.do"
+  }, {
+    "classPath" : "/*.do",
+    "methodPath" : "/test.*",
+    "ok" : true,
+    "path" : "/test.do"
+  }, {
+    "classPath" : "/*.do",
+    "methodPath" : "/*.jsp",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /*.do and /*.jsp"
+  }, {
+    "classPath" : "/spring/*/test",
+    "methodPath" : "/other",
+    "ok" : true,
+    "path" : "/spring/*/test/other"
+  }, {
+    "classPath" : "/{x}.{y}",
+    "methodPath" : "/a.b",
+    "ok" : true,
+    "path" : "/{x}.{y}/a.b"
   } ],
   "methodCombines" : [ {
     "classMethods" : [ ],
@@ -602,6 +732,26 @@
     "method" : [ "application/json" ],
     "combined" : [ "application/json" ]
   }, {
+    "kind" : "consumes",
+    "class" : [ ],
+    "method" : [ ],
+    "combined" : [ ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "application/xml", "text/xml" ],
+    "method" : [ "application/json" ],
+    "combined" : [ "application/json" ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "application/xml" ],
+    "method" : [ "application/xml", "application/json" ],
+    "combined" : [ "application/xml", "application/json" ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "text/plain;charset=UTF-8" ],
+    "method" : [ ],
+    "combined" : [ "text/plain;charset=UTF-8" ]
+  }, {
     "kind" : "produces",
     "class" : [ "application/xml" ],
     "method" : [ ],
@@ -616,6 +766,26 @@
     "class" : [ ],
     "method" : [ "text/plain" ],
     "combined" : [ "text/plain" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ ],
+    "method" : [ ],
+    "combined" : [ ]
+  }, {
+    "kind" : "produces",
+    "class" : [ "application/xml", "text/xml" ],
+    "method" : [ "application/json" ],
+    "combined" : [ "application/json" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ "text/plain;charset=UTF-8" ],
+    "method" : [ ],
+    "combined" : [ "text/plain;charset=UTF-8" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ "application/json" ],
+    "method" : [ "text/plain;charset=UTF-8" ],
+    "combined" : [ "text/plain;charset=UTF-8" ]
   } ],
   "constraintCombines" : [ {
     "kind" : "params",
@@ -704,6 +874,54 @@
     "produces" : [ ],
     "params" : [ "token", "id" ],
     "headers" : [ "X-Tenant", "X-Trace" ]
+  }, {
+    "name" : "head-options-trace",
+    "paths" : [ "/verbs/meta" ],
+    "methods" : [ "HEAD", "OPTIONS", "TRACE" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "trailing-slash-cartesian",
+    "paths" : [ "/one/four", "/one/three/", "/two/four", "/two/three/" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "regex-path",
+    "paths" : [ "/files/{id:[0-9]+}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "remainder-path",
+    "paths" : [ "/files/{*path}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "empty-method-array",
+    "paths" : [ "/api/any" ],
+    "methods" : [ ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "negated-params",
+    "paths" : [ "/flags/run" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ "!debug", "env" ],
+    "headers" : [ ]
   } ],
   "handlerMappings" : [ {
     "controller" : "CatchAllPrefix",
@@ -712,6 +930,15 @@
     "methods" : [ "GET" ],
     "consumes" : [ ],
     "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "CharsetProduces",
+    "handler" : "note",
+    "paths" : [ "/text/note" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ "text/plain;charset=UTF-8" ],
     "params" : [ ],
     "headers" : [ ]
   }, {
@@ -886,6 +1113,15 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "FormUrlEncoded",
+    "handler" : "submit",
+    "paths" : [ "/form/submit" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/x-www-form-urlencoded" ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "HeadOptionsClass",
     "handler" : "meta",
     "paths" : [ "/verbs/meta" ],
@@ -901,6 +1137,24 @@
     "methods" : [ "POST" ],
     "consumes" : [ ],
     "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MediaTypeConstants",
+    "handler" : "inheritConstants",
+    "paths" : [ "/mt/xml" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "application/xml" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MediaTypeConstants",
+    "handler" : "overrideConstants",
+    "paths" : [ "/mt/json" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/json" ],
+    "produces" : [ "application/json" ],
     "params" : [ ],
     "headers" : [ ]
   }, {
@@ -931,9 +1185,45 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "MultiProduces",
+    "handler" : "all",
+    "paths" : [ "/multi/all" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ "application/xml", "text/xml" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MultiProduces",
+    "handler" : "plain",
+    "paths" : [ "/multi/plain" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ "text/plain" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "MvcController",
     "handler" : "page",
     "paths" : [ "/mvc/page" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "NegatedParams",
+    "handler" : "run",
+    "paths" : [ "/flags/run" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ "!debug", "env" ],
+    "headers" : [ ]
+  }, {
+    "controller" : "NestedPathVars",
+    "handler" : "item",
+    "paths" : [ "/shops/{shopId}/items/{itemId}" ],
     "methods" : [ "GET" ],
     "consumes" : [ ],
     "produces" : [ ],
@@ -988,6 +1278,15 @@
     "controller" : "ValueAttribute",
     "handler" : "item",
     "paths" : [ "/value-api/item" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "VersionPath",
+    "handler" : "users",
+    "paths" : [ "/api/v{version:\\d+}/users" ],
     "methods" : [ "GET" ],
     "consumes" : [ ],
     "produces" : [ ],
