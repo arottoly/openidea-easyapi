@@ -8,7 +8,7 @@ EasyApi 是一款面向 Java 开发者的轻量级 OpenIDEA 接口导出插件�
 
 English: [README.md](README.md)
 
-插件 ID：`arottoly.easyapi`。版本 0.3.2。目标宿主是 OpenIDEA 0.1.57（插件 API 1.20）。
+插件 ID：`arottoly.easyapi`。版本 0.3.3。目标宿主是 OpenIDEA 0.1.57（插件 API 1.20）。
 
 ## 功能
 

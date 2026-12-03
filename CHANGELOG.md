@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.3.3
+
+- 用真实的 Spring Framework 6.2.8（`PathPattern.combine`、`RequestMethodsRequestCondition.combine`、`RequestMappingHandlerMapping`）生成对照数据，并逐项比对路径、动词、consumes/produces。
+- `/**` 与 `{*var}` 的合并、以及 `**` / `{*...}` 不在末尾的非法模式，与 Spring 6.2.8 的失败方式对齐。
+
 ## 0.3.2
 
 - 构建目标改为 OpenIDEA 0.1.57（插件 API 1.20）。这个包不能装进 0.1.56。

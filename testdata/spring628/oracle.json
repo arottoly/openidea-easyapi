@@ -1,0 +1,1006 @@
+{
+  "springVersion" : "6.2.8",
+  "pathCombines" : [ {
+    "classPath" : "",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : ""
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : "/hotels"
+  }, {
+    "classPath" : "",
+    "methodPath" : "/hotels",
+    "ok" : true,
+    "path" : "/hotels"
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "/booking",
+    "ok" : true,
+    "path" : "/hotels/booking"
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "booking",
+    "ok" : true,
+    "path" : "/hotels/booking"
+  }, {
+    "classPath" : "/hotels/",
+    "methodPath" : "booking",
+    "ok" : true,
+    "path" : "/hotels/booking"
+  }, {
+    "classPath" : "/1.0",
+    "methodPath" : "/foo/test",
+    "ok" : true,
+    "path" : "/1.0/foo/test"
+  }, {
+    "classPath" : "/",
+    "methodPath" : "/hotel",
+    "ok" : true,
+    "path" : "/hotel"
+  }, {
+    "classPath" : "/hotel/",
+    "methodPath" : "/booking",
+    "ok" : true,
+    "path" : "/hotel/booking"
+  }, {
+    "classPath" : "/user",
+    "methodPath" : "/user",
+    "ok" : true,
+    "path" : "/user/user"
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "*",
+    "ok" : true,
+    "path" : "/hotels/*"
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "{hotel}",
+    "ok" : true,
+    "path" : "/hotels/{hotel}"
+  }, {
+    "classPath" : "/hotels",
+    "methodPath" : "{hotel}.*",
+    "ok" : true,
+    "path" : "/hotels/{hotel}.*"
+  }, {
+    "classPath" : "/hotels/*",
+    "methodPath" : "booking",
+    "ok" : true,
+    "path" : "/hotels/booking"
+  }, {
+    "classPath" : "/hotels/*",
+    "methodPath" : "/booking",
+    "ok" : true,
+    "path" : "/hotels/booking"
+  }, {
+    "classPath" : "/hotels/**",
+    "methodPath" : "/booking/rooms",
+    "ok" : true,
+    "path" : "/hotels/booking/rooms"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/hotel.html",
+    "ok" : true,
+    "path" : "/hotel.html"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/hotel",
+    "ok" : true,
+    "path" : "/hotel.html"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "/foo/bar",
+    "ok" : true,
+    "path" : "/foo/bar"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "foo/bar",
+    "ok" : true,
+    "path" : "/foo/bar"
+  }, {
+    "classPath" : "/{foo:.*[^0-9].*}",
+    "methodPath" : "/edit/",
+    "ok" : true,
+    "path" : "/{foo:.*[^0-9].*}/edit/"
+  }, {
+    "classPath" : "/{foo}",
+    "methodPath" : "/bar",
+    "ok" : true,
+    "path" : "/{foo}/bar"
+  }, {
+    "classPath" : "/hotels/*/booking",
+    "methodPath" : "{booking}",
+    "ok" : true,
+    "path" : "/hotels/*/booking/{booking}"
+  }, {
+    "classPath" : "/hotels/*",
+    "methodPath" : "{hotel}",
+    "ok" : true,
+    "path" : "/hotels/{hotel}"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/hotel.*",
+    "ok" : true,
+    "path" : "/hotel.html"
+  }, {
+    "classPath" : "/**",
+    "methodPath" : "/*.html",
+    "ok" : true,
+    "path" : "/*.html"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "/*.html",
+    "ok" : true,
+    "path" : "/*.html"
+  }, {
+    "classPath" : "/*.*",
+    "methodPath" : "/*.html",
+    "ok" : true,
+    "path" : "/*.html"
+  }, {
+    "classPath" : "/api",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/api/"
+  }, {
+    "classPath" : "/api/",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/api/"
+  }, {
+    "classPath" : "/",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/"
+  }, {
+    "classPath" : "/api",
+    "methodPath" : "users",
+    "ok" : true,
+    "path" : "/api/users"
+  }, {
+    "classPath" : "api",
+    "methodPath" : "users",
+    "ok" : true,
+    "path" : "api/users"
+  }, {
+    "classPath" : "/api/{tenant}",
+    "methodPath" : "/{id}",
+    "ok" : true,
+    "path" : "/api/{tenant}/{id}"
+  }, {
+    "classPath" : "/api/{tenant:[a-z]+}",
+    "methodPath" : "/{id}",
+    "ok" : true,
+    "path" : "/api/{tenant:[a-z]+}/{id}"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/other/hotel.html",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /*.html and /other/hotel.html"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/*.txt",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /*.html and /*.txt"
+  }, {
+    "classPath" : "/a/b/c/*.html",
+    "methodPath" : "/d/e/f/hotel.*",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /a/b/c/*.html and /d/e/f/hotel.*"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/"
+  }, {
+    "classPath" : "/**",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/"
+  }, {
+    "classPath" : "/",
+    "methodPath" : "hotel",
+    "ok" : true,
+    "path" : "/hotel"
+  }, {
+    "classPath" : "/projects/*",
+    "methodPath" : "/spring-framework",
+    "ok" : true,
+    "path" : "/projects/spring-framework"
+  }, {
+    "classPath" : "/projects/*.html",
+    "methodPath" : "/spring-framework.html",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /projects/*.html and /spring-framework.html"
+  }, {
+    "classPath" : "/projects/**",
+    "methodPath" : "/*.html",
+    "ok" : true,
+    "path" : "/projects/*.html"
+  }, {
+    "classPath" : "/projects/*",
+    "methodPath" : "/{project}",
+    "ok" : true,
+    "path" : "/projects/{project}"
+  }, {
+    "classPath" : "/projects/*.html",
+    "methodPath" : "/spring-framework.*",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /projects/*.html and /spring-framework.*"
+  }, {
+    "classPath" : "/projects/*/releases",
+    "methodPath" : "/{id}",
+    "ok" : true,
+    "path" : "/projects/*/releases/{id}"
+  }, {
+    "classPath" : "/web/{id:foo(bar)?}",
+    "methodPath" : "/goo",
+    "ok" : true,
+    "path" : "/web/{id:foo(bar)?}/goo"
+  }, {
+    "classPath" : "/api/",
+    "methodPath" : "users",
+    "ok" : true,
+    "path" : "/api/users"
+  }, {
+    "classPath" : "/api",
+    "methodPath" : "/users/",
+    "ok" : true,
+    "path" : "/api/users/"
+  }, {
+    "classPath" : "/api/",
+    "methodPath" : "/users/",
+    "ok" : true,
+    "path" : "/api/users/"
+  }, {
+    "classPath" : "/a.b",
+    "methodPath" : "/c",
+    "ok" : true,
+    "path" : "/a.b/c"
+  }, {
+    "classPath" : "/*.jsp",
+    "methodPath" : "/index",
+    "ok" : true,
+    "path" : "/index.jsp"
+  }, {
+    "classPath" : "/resources/**",
+    "methodPath" : "/static/file.js",
+    "ok" : true,
+    "path" : "/resources/static/file.js"
+  }, {
+    "classPath" : "/{foo:[a-z]{2}}",
+    "methodPath" : "/{bar}",
+    "ok" : true,
+    "path" : "/{foo:[a-z]{2}}/{bar}"
+  }, {
+    "classPath" : "/*/foo",
+    "methodPath" : "/bar",
+    "ok" : true,
+    "path" : "/*/foo/bar"
+  }, {
+    "classPath" : "/*/foo",
+    "methodPath" : "bar",
+    "ok" : true,
+    "path" : "/*/foo/bar"
+  }, {
+    "classPath" : "/spring/*.html",
+    "methodPath" : "/spring/index.html",
+    "ok" : true,
+    "path" : "/spring/index.html"
+  }, {
+    "classPath" : "/spring/*.html",
+    "methodPath" : "/index.html",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /spring/*.html and /index.html"
+  }, {
+    "classPath" : "/*.html",
+    "methodPath" : "/dir/hotel.html",
+    "ok" : false,
+    "error" : "IllegalArgumentException: Cannot combine patterns: /*.html and /dir/hotel.html"
+  }, {
+    "classPath" : "",
+    "methodPath" : "booking",
+    "ok" : true,
+    "path" : "booking"
+  }, {
+    "classPath" : "booking",
+    "methodPath" : "",
+    "ok" : true,
+    "path" : "booking"
+  }, {
+    "classPath" : "/hotel",
+    "methodPath" : "/",
+    "ok" : true,
+    "path" : "/hotel/"
+  }, {
+    "classPath" : "/**",
+    "methodPath" : "/**",
+    "ok" : false,
+    "error" : "StringIndexOutOfBoundsException: Index -1 out of bounds for length 0"
+  }, {
+    "classPath" : "/*",
+    "methodPath" : "/*",
+    "ok" : true,
+    "path" : "/*"
+  }, {
+    "classPath" : "/*.*",
+    "methodPath" : "/test.html",
+    "ok" : true,
+    "path" : "/test.html"
+  }, {
+    "classPath" : "/{x}.*",
+    "methodPath" : "/a.html",
+    "ok" : true,
+    "path" : "/{x}.*/a.html"
+  }, {
+    "classPath" : "/test.{ext}",
+    "methodPath" : "/doc",
+    "ok" : true,
+    "path" : "/test.{ext}/doc"
+  }, {
+    "classPath" : "/projects/*",
+    "methodPath" : "/spring-framework.html",
+    "ok" : true,
+    "path" : "/projects/spring-framework.html"
+  }, {
+    "classPath" : "/**/foo",
+    "methodPath" : "/bar",
+    "ok" : false,
+    "error" : "PatternParseException: No more pattern data allowed after {*...} or ** pattern element"
+  }, {
+    "classPath" : "/{*path}",
+    "methodPath" : "/x",
+    "ok" : false,
+    "error" : "PatternParseException: Expected close capture character after variable name }"
+  }, {
+    "classPath" : "/files/{*path}",
+    "methodPath" : "/extra",
+    "ok" : false,
+    "error" : "PatternParseException: Expected close capture character after variable name }"
+  } ],
+  "methodCombines" : [ {
+    "classMethods" : [ ],
+    "methodMethods" : [ ],
+    "combined" : [ ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "GET" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "POST" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "PUT" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "POST", "PUT", "GET" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "DELETE" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "PATCH" ]
+  }, {
+    "classMethods" : [ ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ ],
+    "combined" : [ "GET" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "GET" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "GET", "PUT" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "GET", "PATCH" ]
+  }, {
+    "classMethods" : [ "GET" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ ],
+    "combined" : [ "POST" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "POST", "GET" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "POST" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "POST", "PUT", "GET" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "POST", "DELETE" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "POST", "PATCH" ]
+  }, {
+    "classMethods" : [ "POST" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "POST", "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "GET", "POST", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "GET", "POST", "PATCH" ]
+  }, {
+    "classMethods" : [ "GET", "POST" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "GET", "POST", "DELETE" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ ],
+    "combined" : [ "POST", "GET" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "POST", "GET" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "POST", "GET" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "POST", "GET", "PUT" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "POST", "GET", "PUT" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "POST", "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "POST", "GET", "PATCH" ]
+  }, {
+    "classMethods" : [ "POST", "GET" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "POST", "GET", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "GET", "POST", "PUT", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "GET", "POST", "PUT", "PATCH" ]
+  }, {
+    "classMethods" : [ "GET", "POST", "PUT" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "GET", "POST", "PUT", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "GET" ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "POST" ],
+    "combined" : [ "GET", "POST" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "PUT" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "POST", "PUT", "GET" ],
+    "combined" : [ "GET", "POST", "PUT" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "DELETE" ],
+    "combined" : [ "GET", "POST", "DELETE" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "PATCH" ],
+    "combined" : [ "GET", "POST", "PATCH" ]
+  }, {
+    "classMethods" : [ "GET", "GET", "POST" ],
+    "methodMethods" : [ "GET", "DELETE" ],
+    "combined" : [ "GET", "POST", "DELETE" ]
+  } ],
+  "mediaCombines" : [ {
+    "kind" : "consumes",
+    "class" : [ "application/xml" ],
+    "method" : [ ],
+    "combined" : [ "application/xml" ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ "application/xml" ],
+    "method" : [ "application/json" ],
+    "combined" : [ "application/json" ]
+  }, {
+    "kind" : "consumes",
+    "class" : [ ],
+    "method" : [ "application/json" ],
+    "combined" : [ "application/json" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ "application/xml" ],
+    "method" : [ ],
+    "combined" : [ "application/xml" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ "application/xml" ],
+    "method" : [ "application/json" ],
+    "combined" : [ "application/json" ]
+  }, {
+    "kind" : "produces",
+    "class" : [ ],
+    "method" : [ "text/plain" ],
+    "combined" : [ "text/plain" ]
+  } ],
+  "constraintCombines" : [ {
+    "kind" : "params",
+    "combined" : [ "token", "id" ]
+  }, {
+    "kind" : "headers",
+    "combined" : [ "X-Tenant", "X-Trace" ]
+  } ],
+  "requestMappingInfos" : [ {
+    "name" : "inherited-post",
+    "paths" : [ "/hooks/ping" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "class-get-post-method-post",
+    "paths" : [ "/api/create" ],
+    "methods" : [ "GET", "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "class-get-method-post",
+    "paths" : [ "/api/create" ],
+    "methods" : [ "GET", "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "cartesian",
+    "paths" : [ "/a/x", "/a/y", "/b/x", "/b/y" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "empty-empty",
+    "paths" : [ "", "/" ],
+    "methods" : [ ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "wildcard",
+    "paths" : [ "/hotels/booking" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "root-class",
+    "paths" : [ "/hotel" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "media-override",
+    "paths" : [ "/api/json" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/json" ],
+    "produces" : [ "application/json" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "media-inherit",
+    "paths" : [ "/api/xml" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "application/xml" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "name" : "params-headers-union",
+    "paths" : [ "/secure/item" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ "token", "id" ],
+    "headers" : [ "X-Tenant", "X-Trace" ]
+  } ],
+  "handlerMappings" : [ {
+    "controller" : "CatchAllPrefix",
+    "handler" : "rooms",
+    "paths" : [ "/hotels/booking/rooms" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassConstraints",
+    "handler" : "item",
+    "paths" : [ "/secure/item" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ "token", "id" ],
+    "headers" : [ "X-Tenant", "X-Trace" ]
+  }, {
+    "controller" : "ClassGetMethodEmptyRequestMapping",
+    "handler" : "bareGet",
+    "paths" : [ "/api" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetMethodShortcuts",
+    "handler" : "five",
+    "paths" : [ "/orders/five" ],
+    "methods" : [ "GET", "PATCH" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetMethodShortcuts",
+    "handler" : "four",
+    "paths" : [ "/orders/four" ],
+    "methods" : [ "GET", "DELETE" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetMethodShortcuts",
+    "handler" : "one",
+    "paths" : [ "/orders/one" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetMethodShortcuts",
+    "handler" : "three",
+    "paths" : [ "/orders/three" ],
+    "methods" : [ "GET", "PUT" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetMethodShortcuts",
+    "handler" : "two",
+    "paths" : [ "/orders/two" ],
+    "methods" : [ "GET", "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetPostMethodGetPostPut",
+    "handler" : "mixed",
+    "paths" : [ "/api/mixed" ],
+    "methods" : [ "GET", "POST", "PUT" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetPostMethodPost",
+    "handler" : "create",
+    "paths" : [ "/api/create" ],
+    "methods" : [ "GET", "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassGetPostMethodPut",
+    "handler" : "update",
+    "paths" : [ "/api/update" ],
+    "methods" : [ "GET", "POST", "PUT" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassMedia",
+    "handler" : "inheritMedia",
+    "paths" : [ "/api/xml" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "application/xml" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassMedia",
+    "handler" : "overrideMedia",
+    "paths" : [ "/api/json" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/json" ],
+    "produces" : [ "application/json" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassPathOnly",
+    "handler" : "bare",
+    "paths" : [ "/api" ],
+    "methods" : [ ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassPathOnly",
+    "handler" : "rootPost",
+    "paths" : [ "/api" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassPathOnly",
+    "handler" : "users",
+    "paths" : [ "/api/users" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ClassPostGetOrder",
+    "handler" : "list",
+    "paths" : [ "/api/list" ],
+    "methods" : [ "POST", "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "DuplicateVerbs",
+    "handler" : "once",
+    "paths" : [ "/dup/once" ],
+    "methods" : [ "GET", "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "EmptyMethodArray",
+    "handler" : "any",
+    "paths" : [ "/api/any" ],
+    "methods" : [ ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ExtensionPrefix",
+    "handler" : "hotel",
+    "paths" : [ "/hotel.html" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "HeadOptionsClass",
+    "handler" : "meta",
+    "paths" : [ "/verbs/meta" ],
+    "methods" : [ "HEAD", "OPTIONS", "TRACE" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "InheritedPost",
+    "handler" : "ping",
+    "paths" : [ "/hooks/ping" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MethodPathOnly",
+    "handler" : "alone",
+    "paths" : [ "/alone" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MethodPathOnly",
+    "handler" : "open",
+    "paths" : [ "/open" ],
+    "methods" : [ "GET", "DELETE" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MultiClassPaths",
+    "handler" : "cartesian",
+    "paths" : [ "/a/x", "/a/y", "/b/x", "/b/y" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "MvcController",
+    "handler" : "page",
+    "paths" : [ "/mvc/page" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "PathVarClass",
+    "handler" : "one",
+    "paths" : [ "/api/{tenant}/{id}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "RegexAndRemainder",
+    "handler" : "digits",
+    "paths" : [ "/files/{id:[0-9]+}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "RegexAndRemainder",
+    "handler" : "rest",
+    "paths" : [ "/files/{*path}" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "RootClass",
+    "handler" : "hotel",
+    "paths" : [ "/hotel" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "TrailingSlashClass",
+    "handler" : "slashy",
+    "paths" : [ "/one/four", "/one/three/", "/two/four", "/two/three/" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "ValueAttribute",
+    "handler" : "item",
+    "paths" : [ "/value-api/item" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
+    "controller" : "WildcardPrefix",
+    "handler" : "booking",
+    "paths" : [ "/hotels/booking" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  } ]
+}

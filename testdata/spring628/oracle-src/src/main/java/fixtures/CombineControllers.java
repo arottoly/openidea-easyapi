@@ -1,0 +1,280 @@
+package fixtures;
+
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Controllers whose RequestMappingInfo Spring 6.2.8 actually registers.
+ * EasyApi parses the same annotation shapes and must export matching verbs/paths.
+ */
+public final class CombineControllers {
+	private CombineControllers() {
+	}
+
+	@RestController
+	@RequestMapping(path = "/hooks", method = RequestMethod.POST)
+	public static class InheritedPost {
+		@RequestMapping("/ping")
+		public String ping() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = {RequestMethod.GET, RequestMethod.POST})
+	public static class ClassGetPostMethodPost {
+		@PostMapping("/create")
+		public String create() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = {RequestMethod.GET, RequestMethod.POST})
+	public static class ClassGetPostMethodPut {
+		@PutMapping("/update")
+		public String update() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = {RequestMethod.POST, RequestMethod.GET})
+	public static class ClassPostGetOrder {
+		@RequestMapping("/list")
+		public String list() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = {RequestMethod.GET, RequestMethod.POST})
+	public static class ClassGetPostMethodGetPostPut {
+		@RequestMapping(path = "/mixed", method = {RequestMethod.POST, RequestMethod.PUT, RequestMethod.GET})
+		public String mixed() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/api")
+	public static class ClassPathOnly {
+		@GetMapping("/users")
+		public String users() {
+			return "ok";
+		}
+
+		@PostMapping
+		public String rootPost() {
+			return "ok";
+		}
+
+		@RequestMapping
+		public String bare() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	public static class MethodPathOnly {
+		@GetMapping("/alone")
+		public String alone() {
+			return "ok";
+		}
+
+		@RequestMapping(path = "/open", method = {RequestMethod.GET, RequestMethod.DELETE})
+		public String open() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = {"/a", "/b"})
+	public static class MultiClassPaths {
+		@GetMapping({"/x", "/y"})
+		public String cartesian() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/hotels/*")
+	public static class WildcardPrefix {
+		@GetMapping("/booking")
+		public String booking() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/hotels/**")
+	public static class CatchAllPrefix {
+		@GetMapping("/booking/rooms")
+		public String rooms() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/*.html")
+	public static class ExtensionPrefix {
+		@GetMapping("/hotel")
+		public String hotel() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/")
+	public static class RootClass {
+		@GetMapping("/hotel")
+		public String hotel() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", consumes = "application/xml", produces = "application/xml")
+	public static class ClassMedia {
+		@PostMapping(path = "/xml")
+		public String inheritMedia() {
+			return "ok";
+		}
+
+		@PostMapping(path = "/json", consumes = "application/json", produces = "application/json")
+		public String overrideMedia() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/secure", params = "token", headers = "X-Tenant")
+	public static class ClassConstraints {
+		@GetMapping(path = "/item", params = "id", headers = "X-Trace")
+		public String item() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/orders", method = RequestMethod.GET)
+	public static class ClassGetMethodShortcuts {
+		@GetMapping("/one")
+		public String one() {
+			return "ok";
+		}
+
+		@PostMapping("/two")
+		public String two() {
+			return "ok";
+		}
+
+		@PutMapping("/three")
+		public String three() {
+			return "ok";
+		}
+
+		@DeleteMapping("/four")
+		public String four() {
+			return "ok";
+		}
+
+		@PatchMapping("/five")
+		public String five() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/dup", method = {RequestMethod.GET, RequestMethod.GET, RequestMethod.POST})
+	public static class DuplicateVerbs {
+		@RequestMapping(path = "/once", method = {RequestMethod.POST, RequestMethod.GET})
+		public String once() {
+			return "ok";
+		}
+	}
+
+	@Controller
+	@RequestMapping("/mvc")
+	public static class MvcController {
+		@RequestMapping(path = "/page", method = RequestMethod.GET)
+		public String page() {
+			return "page";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/api/{tenant}")
+	public static class PathVarClass {
+		@GetMapping("/{id}")
+		public String one(String tenant, String id) {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping("/files")
+	public static class RegexAndRemainder {
+		@GetMapping("/{id:[0-9]+}")
+		public String digits(String id) {
+			return "ok";
+		}
+
+		@GetMapping("/{*path}")
+		public String rest(String path) {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = {})
+	public static class EmptyMethodArray {
+		@RequestMapping(path = "/any", method = {})
+		public String any() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(value = "/value-api", method = RequestMethod.GET)
+	public static class ValueAttribute {
+		@RequestMapping(value = "/item")
+		public String item() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/verbs", method = {RequestMethod.HEAD, RequestMethod.OPTIONS})
+	public static class HeadOptionsClass {
+		@RequestMapping(path = "/meta", method = RequestMethod.TRACE)
+		public String meta() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = {"/one/", "/two"})
+	public static class TrailingSlashClass {
+		@GetMapping(path = {"three/", "/four"})
+		public String slashy() {
+			return "ok";
+		}
+	}
+
+	@RestController
+	@RequestMapping(path = "/api", method = RequestMethod.GET)
+	public static class ClassGetMethodEmptyRequestMapping {
+		@RequestMapping
+		public String bareGet() {
+			return "ok";
+		}
+	}
+}

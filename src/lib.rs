@@ -12,6 +12,8 @@ mod migrate;
 mod model;
 mod present;
 mod spring;
+#[cfg(test)]
+mod spring_oracle;
 
 use openidea_plugin::{
     Error, Event, EventKind, Invocation, Plugin, endpoints::Endpoint, endpoints::EndpointsProvider,

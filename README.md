@@ -8,7 +8,7 @@ It reads the Spring MVC, Feign, or Jakarta REST method at the caret and copies, 
 
 中文说明：[README.zh-CN.md](README.zh-CN.md)
 
-Plugin id: `arottoly.easyapi`. Version 0.3.2. Built for OpenIDEA 0.1.57 (plugin API 1.20).
+Plugin id: `arottoly.easyapi`. Version 0.3.3. Built for OpenIDEA 0.1.57 (plugin API 1.20).
 
 ## Features
 

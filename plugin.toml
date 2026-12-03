@@ -1,12 +1,12 @@
 # EasyApi, built against OpenIDEA 0.1.57 (plugin API 1.20).
 id = "arottoly.easyapi"
 name = "EasyApi"
-version = "0.3.2"
+version = "0.3.3"
 description = "Parses the Java method at the caret and copies, previews, exports, or uploads that API."
 authors = ["arotto"]
 license = "Apache-2.0"
 homepage = "https://github.com/arottoly/openidea-easyapi"
-change-notes = "0.3.2 — Requires OpenIDEA 0.1.57 (plugin API 1.20). Class and method HTTP verbs are a Spring-style union. Path templates, optional bodies, overload inheritance, Postman verbs, and OpenAPI operationIds stay aligned with the source. A broken .easy-api.yaml is reported and blocks upload instead of being ignored."
+change-notes = "0.3.3 — Requires OpenIDEA 0.1.57 (plugin API 1.20). Path and HTTP method combine are checked against Spring Framework 6.2.8. Catch-all /** and {*var} patterns fail the same way Spring does. Class and method verbs stay a Spring-style union."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.20"

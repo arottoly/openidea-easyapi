@@ -78,6 +78,8 @@ pub fn combine_paths(class_path: &str, method_path: &str) -> Result<String, Stri
 }
 
 fn combine_patterns(first: &str, second: &str) -> Result<String, String> {
+    validate_pattern(first).map_err(|_| pattern_error(first, second))?;
+    validate_pattern(second).map_err(|_| pattern_error(first, second))?;
     if first != second && capture_count(first) == 0 && pattern_matches(first, second) {
         return Ok(second.to_owned());
     }
@@ -89,16 +91,22 @@ fn combine_patterns(first: &str, second: &str) -> Result<String, String> {
         };
         return Ok(concat(prefix, second));
     }
+    // Spring PathPattern.combine treats both `/**` and `{*var}` as catch-all and
+    // strips the last three characters before concatenating. Empty prefixes make
+    // Spring's concat throw; a broken `{` left behind fails when Spring re-parses.
     if is_catch_all(first) {
-        let prefix = if first.len() >= 3 {
-            &first[..first.len() - 3]
-        } else {
-            ""
-        };
-        if prefix.is_empty() {
-            return Ok(second.to_owned());
+        if first.len() < 3 {
+            return Err(pattern_error(first, second));
         }
-        return Ok(concat(prefix, second));
+        let prefix = &first[..first.len() - 3];
+        if prefix.is_empty() {
+            return Err(pattern_error(first, second));
+        }
+        let combined = concat(prefix, second);
+        if !braces_balanced(&combined) {
+            return Err(pattern_error(first, second));
+        }
+        return Ok(combined);
     }
     let star_dot = first.find("*.");
     if capture_count(first) != 0 || star_dot.is_none() {
@@ -142,7 +150,43 @@ fn ends_with_separator_wildcard(pattern: &str) -> bool {
 }
 
 fn is_catch_all(pattern: &str) -> bool {
-    pattern == "**" || pattern.ends_with("/**")
+    pattern == "**" || pattern.ends_with("/**") || pattern.contains("{*")
+}
+
+/// Spring PathPatternParser rejects `**` or `{*...}` that are not at the end.
+fn validate_pattern(pattern: &str) -> Result<(), ()> {
+    if let Some(index) = pattern.find("**")
+        && index + 2 != pattern.len()
+    {
+        return Err(());
+    }
+    if let Some(start) = pattern.find("{*") {
+        let rest = &pattern[start..];
+        let Some(end) = rest.find('}') else {
+            return Err(());
+        };
+        if start + end + 1 != pattern.len() {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
+fn braces_balanced(pattern: &str) -> bool {
+    let mut depth = 0i32;
+    for ch in pattern.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
 }
 
 fn capture_count(pattern: &str) -> usize {
@@ -499,5 +543,21 @@ mod tests {
             &[HttpMethod::Post, HttpMethod::Get],
         );
         assert_eq!(verbs, vec![HttpMethod::Get, HttpMethod::Post]);
+    }
+
+    #[test]
+    fn catch_all_and_illegal_patterns_match_spring_6_2_8() {
+        assert_eq!(path("/**", "/*.html"), "/*.html");
+        assert_eq!(path("/*", "/*"), "/*");
+        assert_eq!(
+            path("/spring/*.html", "/spring/index.html"),
+            "/spring/index.html"
+        );
+        assert!(combine_paths("/spring/*.html", "/index.html").is_err());
+        assert!(combine_paths("/**", "/**").is_err());
+        assert!(combine_paths("/{*path}", "/x").is_err());
+        assert!(combine_paths("/**/foo", "/bar").is_err());
+        assert_eq!(path("/{x}.*", "/a.html"), "/{x}.*/a.html");
+        assert_eq!(path("/api", "/users/"), "/api/users/");
     }
 }
