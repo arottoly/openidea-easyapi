@@ -15,14 +15,9 @@
 - 只重试失败的那一次导入。现在对 429、502、503、504 会再请求一次，`create-only` 不自动重试；没有按接口拆开的失败清单，因为导入 API 通常只返回整批结果。
 - TypeScript 的 `type-mappings` 只作用于仍以名字出现的类型。JSON 里的整数保持 `number`，并提示超过 2^53 会丢失精度，不会默认改成 `string`。
 - EasyYapi 的 v3 过滤器语法（`$class:`、`@`、`#regex:`）和接口名称、字段描述这类需要类范围的规则。现在只转换不带脚本的字段忽略和 `javaType:schema` 类型映射。
-- Spring `${…}` 属性占位符（需配置/Environment 源）。
-- `@RequestMapping` / shortcut 的 `version`（Spring 6.1+ API 版本条件）。
-
 ## 低
 
-- 指向非 `@RequestMapping` 目标的 `@AliasFor` 链，以及组合注解上 `consumes` / `produces` / `params` / `headers` 的完整属性透传。
-- 矩阵变量（OpenAPI `style: matrix`）。
-- `@CrossOrigin` → OpenAPI CORS 扩展。
+- 指向非 `@RequestMapping` 目标的深层 `@AliasFor` 链。
 - `@ControllerAdvice` / `@ExceptionHandler` 错误响应。
 - WebFlux `RouterFunction` 函数式路由。
 - Lombok 生成的访问器。在源码里看不到时，继续用字段。

@@ -118,6 +118,8 @@ info:
 server: http://localhost:8080
 contextPath: /shop
 group: Users
+placeholders:
+  api.prefix: /api/v1
 headers:
   - name: X-Tenant
     value: demo
@@ -130,3 +132,5 @@ yapi:
 ```
 
 `server` and `contextPath` are joined with the controller path without duplicating slashes. Path parameters stay as `{id}`.
+
+`placeholders` (alias `properties`) substitutes Spring `${name}` and `${name:default}` in mapping paths. Unknown keys without a default stay in the path and produce a warning.

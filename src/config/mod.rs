@@ -31,6 +31,8 @@ pub struct Config {
     pub apifox_project_set: bool,
     pub yapi_server_set: bool,
     pub context_path: String,
+    /// Spring `${property}` / `${property:default}` substitutions for mapping paths.
+    pub placeholders: BTreeMap<String, String>,
     pub default_profile: Option<String>,
     pub profiles: Vec<Profile>,
     pub ignore_paths: Vec<String>,
@@ -121,6 +123,7 @@ impl Default for Config {
             apifox_project_set: false,
             yapi_server_set: false,
             context_path: String::new(),
+            placeholders: BTreeMap::new(),
             default_profile: None,
             profiles: Vec::new(),
             ignore_paths: Vec::new(),
@@ -147,6 +150,11 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Replace Spring `${name}` and `${name:default}` using [`Self::placeholders`].
+    pub fn resolve_placeholder(&self, raw: &str) -> String {
+        resolve_placeholders(raw, &self.placeholders)
+    }
+
     pub fn ignores_type(&self, name: &str) -> bool {
         self.ignore_types
             .iter()
@@ -250,6 +258,16 @@ pub fn parse_yaml(text: &str) -> Result<Config, String> {
         .and_then(Yaml::as_str)
     {
         config.context_path = context.to_owned();
+    }
+    for key in ["placeholders", "properties"] {
+        if let Some(map) = root.get(key).and_then(Yaml::as_map) {
+            for (name, value) in map {
+                let Some(value) = value.as_str() else {
+                    return Err(format!("{key}.{name} must be a string"));
+                };
+                config.placeholders.insert(name.clone(), value.to_owned());
+            }
+        }
     }
     if let Some(group) = root.get("group").and_then(Yaml::as_str) {
         config.group = group.to_owned();
@@ -695,6 +713,38 @@ fn profile_matches(profile: &Profile, key: EndpointKey<'_>) -> bool {
     seen
 }
 
+/// Expand Spring-style placeholders. Unknown keys without a default are left intact.
+pub fn resolve_placeholders(raw: &str, values: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        rest = &rest[start + 2..];
+        let Some(end) = rest.find('}') else {
+            out.push_str("${");
+            out.push_str(rest);
+            return out;
+        };
+        let body = &rest[..end];
+        rest = &rest[end + 1..];
+        let (name, default) = match body.split_once(':') {
+            Some((name, default)) => (name.trim(), Some(default)),
+            None => (body.trim(), None),
+        };
+        if let Some(value) = values.get(name) {
+            out.push_str(value);
+        } else if let Some(default) = default {
+            out.push_str(default);
+        } else {
+            out.push_str("${");
+            out.push_str(body);
+            out.push('}');
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern = pattern.trim();
     if pattern.is_empty() || pattern == "*" || pattern == "**" {
@@ -1050,6 +1100,8 @@ info:
   title: Shop
   version: "1.2"
 server: http://localhost:9090
+placeholders:
+  api.prefix: /api/v1
 ignoreTypes:
   - Pageable
 ignoreFields: [password]
@@ -1070,6 +1122,14 @@ yapi:
         assert_eq!(config.title, "Shop");
         assert_eq!(config.version, "1.2");
         assert_eq!(config.server, "http://localhost:9090");
+        assert_eq!(
+            config.resolve_placeholder("${api.prefix}/users"),
+            "/api/v1/users"
+        );
+        assert_eq!(
+            config.resolve_placeholder("${missing:/fallback}"),
+            "/fallback"
+        );
         assert!(config.ignores_type("Pageable"));
         assert!(config.ignores_field("password"));
         assert_eq!(config.type_mappings["com.example.Money"], "number");

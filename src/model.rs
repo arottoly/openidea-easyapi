@@ -106,6 +106,10 @@ pub struct Operation {
     pub response_status: u16,
     /// `@RequestMapping(name=…)` when present.
     pub mapping_name: Option<String>,
+    /// Spring 6.1+ `@RequestMapping(version=…)`.
+    pub api_versions: Vec<String>,
+    /// From `@CrossOrigin` on the type or method.
+    pub cors: Option<CorsPolicy>,
     pub deprecated: bool,
     pub authenticated: bool,
     pub file: String,
@@ -132,6 +136,16 @@ pub struct Parameter {
     pub required: bool,
     pub description: String,
     pub schema: Schema,
+    /// OpenAPI style, e.g. `matrix` for `@MatrixVariable`.
+    pub style: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorsPolicy {
+    pub origins: Vec<String>,
+    pub methods: Vec<String>,
+    pub headers: Vec<String>,
+    pub credentials: Option<bool>,
 }
 
 /// A JSON schema node. Named objects live in [`ApiFile::schemas`] and are referenced.

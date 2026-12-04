@@ -975,6 +975,15 @@
     "headers" : [ ]
   } ],
   "handlerMappings" : [ {
+    "controller" : "AliasForMedia",
+    "handler" : "echo",
+    "paths" : [ "/echo" ],
+    "methods" : [ "POST" ],
+    "consumes" : [ "application/xml" ],
+    "produces" : [ "text/plain" ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "AliasForSame",
     "handler" : "same",
     "paths" : [ "/same" ],

@@ -41,6 +41,12 @@ pub(crate) struct Mapping {
     pub headers: Vec<String>,
     /// Mapping name from `@RequestMapping(name=…)`.
     pub name: Option<String>,
+    /// Spring 6.1+ `version` attributes.
+    pub versions: Vec<String>,
+    /// Consumes contributed by composed `@AliasFor` (or direct mapping attrs).
+    pub consumes: Vec<String>,
+    /// Produces contributed by composed `@AliasFor` (or direct mapping attrs).
+    pub produces: Vec<String>,
 }
 
 pub(crate) fn read_mapping(
@@ -59,6 +65,9 @@ pub(crate) fn read_mapping(
         params: Vec::new(),
         headers: Vec::new(),
         name: None,
+        versions: Vec::new(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
     };
     let mut bare_verb = false;
     let mut spring_taken = false;
@@ -83,7 +92,9 @@ pub(crate) fn read_mapping(
                 spring_taken = true;
             }
             mapping.present = true;
-            merge_constraint_expressions(&mut mapping, annotation, source);
+            merge_constraint_expressions(&mut mapping, annotation, source, &BTreeMap::new());
+            merge_media_expressions(&mut mapping, annotation, source, &BTreeMap::new());
+            merge_versions(&mut mapping, annotation, source, &BTreeMap::new());
             if mapping.name.is_none() {
                 mapping.name = ann_name(annotation, source);
             }
@@ -151,7 +162,18 @@ pub(crate) fn read_mapping(
         for expression in meta.headers {
             push_unique(&mut mapping.headers, expression);
         }
-        merge_constraint_expressions(&mut mapping, annotation, source);
+        for expression in meta.versions {
+            push_unique(&mut mapping.versions, expression);
+        }
+        for media in meta.consumes {
+            push_unique(&mut mapping.consumes, media);
+        }
+        for media in meta.produces {
+            push_unique(&mut mapping.produces, media);
+        }
+        merge_constraint_expressions(&mut mapping, annotation, source, &aliases);
+        merge_media_expressions(&mut mapping, annotation, source, &aliases);
+        merge_versions(&mut mapping, annotation, source, &aliases);
         if mapping.name.is_none() {
             mapping.name = meta.name.or_else(|| ann_name(annotation, source));
         }
@@ -246,17 +268,67 @@ pub(crate) fn annotation_arguments(
     Ok((paths, methods))
 }
 
-fn merge_constraint_expressions(mapping: &mut Mapping, annotation: Node, source: &str) {
-    for expression in named_expressions(annotation, source, "params") {
+fn merge_constraint_expressions(
+    mapping: &mut Mapping,
+    annotation: Node,
+    source: &str,
+    aliases: &BTreeMap<String, String>,
+) {
+    for expression in aliased_expressions(annotation, source, aliases, "params") {
         push_unique(&mut mapping.params, expression);
     }
-    for expression in named_expressions(annotation, source, "headers") {
+    for expression in aliased_expressions(annotation, source, aliases, "headers") {
         let lower = expression.to_ascii_lowercase();
         if lower.starts_with("content-type") || lower.starts_with("accept") {
             continue;
         }
         push_unique(&mut mapping.headers, expression);
     }
+}
+
+fn merge_media_expressions(
+    mapping: &mut Mapping,
+    annotation: Node,
+    source: &str,
+    aliases: &BTreeMap<String, String>,
+) {
+    for media in aliased_expressions(annotation, source, aliases, "consumes") {
+        push_unique(&mut mapping.consumes, media);
+    }
+    for media in aliased_expressions(annotation, source, aliases, "produces") {
+        push_unique(&mut mapping.produces, media);
+    }
+}
+
+fn merge_versions(
+    mapping: &mut Mapping,
+    annotation: Node,
+    source: &str,
+    aliases: &BTreeMap<String, String>,
+) {
+    for version in aliased_expressions(annotation, source, aliases, "version") {
+        push_unique(&mut mapping.versions, version);
+    }
+}
+
+fn aliased_expressions(
+    annotation: Node,
+    source: &str,
+    aliases: &BTreeMap<String, String>,
+    spring_key: &str,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for expression in named_expressions(annotation, source, spring_key) {
+        push_unique(&mut out, expression);
+    }
+    for (local, target) in aliases {
+        if target == spring_key {
+            for expression in named_expressions(annotation, source, local) {
+                push_unique(&mut out, expression);
+            }
+        }
+    }
+    out
 }
 
 fn named_expressions(annotation: Node, source: &str, key: &str) -> Vec<String> {

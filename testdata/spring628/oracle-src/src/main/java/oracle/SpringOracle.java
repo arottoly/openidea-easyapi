@@ -613,6 +613,11 @@ public final class SpringOracle {
 		}
 
 		@Bean
+		CombineControllers.AliasForMedia aliasForMedia() {
+			return new CombineControllers.AliasForMedia();
+		}
+
+		@Bean
 		CombineControllers.ItemsController itemsController() {
 			return new CombineControllers.ItemsController();
 		}

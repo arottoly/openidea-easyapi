@@ -162,12 +162,38 @@ fn operation_value(api: &ApiFile, operation: &Operation, operation_id: &str) -> 
             if !parameter.description.is_empty() {
                 item.insert("description".into(), json!(parameter.description));
             }
+            if let Some(style) = &parameter.style {
+                item.insert("style".into(), json!(style));
+                if style == "matrix" {
+                    item.insert("explode".into(), Value::Bool(false));
+                }
+            }
             item.insert("schema".into(), schema_in(&parameter.schema, COMPONENTS));
             Value::Object(item)
         })
         .collect();
     if !parameters.is_empty() {
         value.insert("parameters".into(), Value::Array(parameters));
+    }
+    if !operation.api_versions.is_empty() {
+        value.insert(
+            "x-api-version".into(),
+            json!(operation.api_versions),
+        );
+    }
+    if let Some(cors) = &operation.cors {
+        let mut cors_value = Map::new();
+        cors_value.insert("origins".into(), json!(cors.origins));
+        if !cors.methods.is_empty() {
+            cors_value.insert("methods".into(), json!(cors.methods));
+        }
+        if !cors.headers.is_empty() {
+            cors_value.insert("headers".into(), json!(cors.headers));
+        }
+        if let Some(credentials) = cors.credentials {
+            cors_value.insert("credentials".into(), Value::Bool(credentials));
+        }
+        value.insert("x-cors".into(), Value::Object(cors_value));
     }
     if let Some(body) = &operation.body {
         let example = example_of(body, api);

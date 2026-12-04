@@ -374,7 +374,9 @@ struct JType {
     class_consumes: Vec<String>,
     class_params: Vec<String>,
     class_headers: Vec<String>,
+    class_versions: Vec<String>,
     class_ignored: Vec<String>,
+    cors: Option<Cors>,
     class_error: Option<String>,
     meta_present: bool,
     meta_paths: Vec<String>,
@@ -438,6 +440,15 @@ struct JMethod {
     response_status: Option<u16>,
     /// Method-level `@ResponseBody` (also implied by `@RestController`).
     response_body: bool,
+    cors: Option<Cors>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Cors {
+    origins: Vec<String>,
+    methods: Vec<String>,
+    headers: Vec<String>,
+    credentials: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -508,7 +519,7 @@ fn ingest(world: &mut World, path: &str, source: &str) -> Result<(), String> {
     preload(root, source, &mut scope, world.load, &mut BTreeSet::new())?;
     let package = package_of(root, source);
     let mut stack = Vec::new();
-    collect_types(world, root, source, &scope, path, &package, &mut stack);
+    collect_types(world, root, root, source, &scope, path, &package, &mut stack);
     Ok(())
 }
 
@@ -561,9 +572,11 @@ fn owner_names(node: Node, source: &str, into: &mut Vec<String>) {
     }
 }
 
-fn collect_types(
+#[allow(clippy::too_many_arguments)]
+fn collect_types<'a>(
     world: &mut World,
-    node: Node,
+    file_root: Node<'a>,
+    node: Node<'a>,
     source: &str,
     scope: &super::parse::Scope,
     path: &str,
@@ -571,13 +584,13 @@ fn collect_types(
     stack: &mut Vec<String>,
 ) {
     if super::parse::TYPE_KINDS.contains(&node.kind()) {
-        if let Some(ty) = extract_type(node, source, scope, path, package, stack) {
+        if let Some(ty) = extract_type(node, file_root, source, scope, path, package, stack) {
             let name = ty.name.clone();
             world.types.push(ty);
             stack.push(name);
             if let Some(body) = body_of(node) {
                 for (_, child) in children(body) {
-                    collect_types(world, child, source, scope, path, package, stack);
+                    collect_types(world, file_root, child, source, scope, path, package, stack);
                 }
             }
             stack.pop();
@@ -585,7 +598,7 @@ fn collect_types(
         return;
     }
     for (_, child) in children(node) {
-        collect_types(world, child, source, scope, path, package, stack);
+        collect_types(world, file_root, child, source, scope, path, package, stack);
     }
 }
 
@@ -603,8 +616,9 @@ fn body_of(node: Node) -> Option<Node> {
     })
 }
 
-fn extract_type(
-    node: Node,
+fn extract_type<'a>(
+    node: Node<'a>,
+    file_root: Node<'a>,
     source: &str,
     scope: &super::parse::Scope,
     path: &str,
@@ -622,7 +636,7 @@ fn extract_type(
     };
     let mut enclosing: Vec<String> = stack.iter().rev().cloned().collect();
     enclosing.insert(0, name.clone());
-    let mapping = match read_mapping(node, source, scope, &enclosing, node, &mut Vec::new()) {
+    let mapping = match read_mapping(node, source, scope, &enclosing, file_root, &mut Vec::new()) {
         Ok(mapping) => (mapping, None),
         Err(error) => (
             Mapping {
@@ -633,6 +647,9 @@ fn extract_type(
                 params: Vec::new(),
                 headers: Vec::new(),
                 name: None,
+                versions: Vec::new(),
+                consumes: Vec::new(),
+                produces: Vec::new(),
             },
             Some(error),
         ),
@@ -660,6 +677,7 @@ fn extract_type(
         class_consumes: media_list(node, source, "consumes"),
         class_params: mapping.0.params,
         class_headers: mapping.0.headers,
+        class_versions: mapping.0.versions,
         class_ignored: mapping.0.ignored_siblings,
         class_error: mapping.1,
         meta_present: false,
@@ -667,6 +685,10 @@ fn extract_type(
         meta_methods: Vec::new(),
         rest: type_annotations.iter().any(|simple| {
             simple == "RestController" || simple == "ResponseBody"
+        }),
+        cors: annotations(node).into_iter().find_map(|annotation| {
+            (annotation_name(annotation, source) == "CrossOrigin")
+                .then(|| cors_of(&annotation, source))
         }),
         description: doc_text(node, source),
         ignored_properties: ignored_properties(node, source),
@@ -699,7 +721,9 @@ fn extract_type(
         ty.class_consumes.clear();
         ty.class_params.clear();
         ty.class_headers.clear();
+        ty.class_versions.clear();
         ty.class_ignored.clear();
+        ty.cors = None;
     }
     if let Some(body) = body_of(node) {
         if kind == Kind::Enum {
@@ -715,7 +739,7 @@ fn extract_type(
                 }
                 "method_declaration" => {
                     if let Some(method) =
-                        extract_method(child, source, scope, &enclosing, node, path)
+                        extract_method(child, source, scope, &enclosing, file_root, path)
                     {
                         ty.methods.push(method);
                     }
@@ -750,6 +774,9 @@ fn extract_method(
                 params: Vec::new(),
                 headers: Vec::new(),
                 name: None,
+                versions: Vec::new(),
+                consumes: Vec::new(),
+                produces: Vec::new(),
             },
             Some(error),
         ),
@@ -757,6 +784,7 @@ fn extract_method(
     let mut unhandled = Vec::new();
     let mut response_status = None;
     let mut response_body = false;
+    let mut cors = None;
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
         if simple == "ResponseBody" {
@@ -764,6 +792,9 @@ fn extract_method(
         }
         if simple == "ResponseStatus" {
             response_status = response_status_of(&annotation, source);
+        }
+        if simple == "CrossOrigin" {
+            cors = Some(cors_of(&annotation, source));
         }
         let handled = spring::mapping_spec(&simple).is_some()
             || annotation_declaration(root, &simple, source).is_some()
@@ -797,6 +828,8 @@ fn extract_method(
             param.description = text.clone();
         }
     }
+    let produces = merge_media(media_list(node, source, "produces"), &mapping.produces);
+    let consumes = merge_media(media_list(node, source, "consumes"), &mapping.consumes);
     Some(JMethod {
         name,
         start: node.start_byte(),
@@ -822,12 +855,13 @@ fn extract_method(
         authenticated: false,
         syntax_error: node.has_error(),
         owner_path: path.to_owned(),
-        produces: media_list(node, source, "produces"),
-        consumes: media_list(node, source, "consumes"),
+        produces,
+        consumes,
         inherited: false,
         docs,
         response_status,
         response_body,
+        cors,
     })
 }
 
@@ -1195,12 +1229,14 @@ fn placeholder(path: &str, name: &str, _error: &str) -> JType {
         class_consumes: Vec::new(),
         class_params: Vec::new(),
         class_headers: Vec::new(),
+        class_versions: Vec::new(),
         class_ignored: Vec::new(),
         class_error: None,
         meta_present: false,
         meta_paths: Vec::new(),
         meta_methods: Vec::new(),
         rest: false,
+        cors: None,
         description: String::new(),
         ignored_properties: Vec::new(),
         tag: String::new(),
@@ -1220,10 +1256,19 @@ fn operation_of(
     let class_paths = if ty.class_paths.is_empty() && ty.class_methods.is_empty() {
         Vec::new()
     } else {
-        ty.class_paths.clone()
+        ty.class_paths
+            .iter()
+            .map(|path| world.config.resolve_placeholder(path))
+            .collect()
     };
+    let method_paths: Vec<String> = method
+        .mapping
+        .paths
+        .iter()
+        .map(|path| world.config.resolve_placeholder(path))
+        .collect();
     let http_methods = effective_methods(&ty.class_methods, &method.mapping.methods);
-    let urls = format_url_lines(&class_paths, &method.mapping.paths, &http_methods)?;
+    let urls = format_url_lines(&class_paths, &method_paths, &http_methods)?;
     let (urls, templates) = plain_templates(urls);
     if http_methods.is_empty() {
         warn(
@@ -1308,6 +1353,32 @@ fn operation_of(
         ParamIn::Header,
         &mut parameters,
     );
+    let versions = {
+        let mut versions = ty.class_versions.clone();
+        for version in &method.mapping.versions {
+            if !versions.contains(version) {
+                versions.push(version.clone());
+            }
+        }
+        versions
+    };
+    if !versions.is_empty()
+        && !parameters.iter().any(|parameter| {
+            parameter.location == ParamIn::Header && parameter.name.eq_ignore_ascii_case("API-Version")
+        })
+    {
+        parameters.push(Parameter {
+            name: "API-Version".into(),
+            location: ParamIn::Header,
+            required: true,
+            description: format!(
+                "Spring API version; allowed: {}",
+                versions.join(", ")
+            ),
+            schema: Schema::string(),
+            style: None,
+        });
+    }
     synthesize_path_params(&paths, &mut parameters);
     warn_path_variable_mismatches(built, &paths, &parameters);
     drop_mismatched_path_variables(&paths, &mut parameters);
@@ -1322,6 +1393,7 @@ fn operation_of(
             required: false,
             description: String::new(),
             schema: Schema::string(),
+            style: None,
         });
     }
     let consumes = listed(&method.consumes, &ty.class_consumes);
@@ -1477,6 +1549,25 @@ fn operation_of(
         response_content,
         response_status,
         mapping_name: method.mapping.name.clone(),
+        api_versions: {
+            let mut versions = ty.class_versions.clone();
+            for version in &method.mapping.versions {
+                if !versions.contains(version) {
+                    versions.push(version.clone());
+                }
+            }
+            versions
+        },
+        cors: method
+            .cors
+            .clone()
+            .or_else(|| ty.cors.clone())
+            .map(|cors| crate::model::CorsPolicy {
+                origins: cors.origins,
+                methods: cors.methods,
+                headers: cors.headers,
+                credentials: cors.credentials,
+            }),
         deprecated: method.deprecated,
         authenticated: method.authenticated
             || method.unhandled.iter().any(|name| {
@@ -1624,6 +1715,7 @@ fn bind_param(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return Ok(());
     }
@@ -1641,6 +1733,7 @@ fn bind_param(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return Ok(());
     }
@@ -1658,6 +1751,7 @@ fn bind_param(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return Ok(());
     }
@@ -1673,18 +1767,26 @@ fn bind_param(
         push_form_field(body, body_content, &name, schema);
         return Ok(());
     }
-    if param
-        .annotations
-        .iter()
-        .any(|name| name == "MatrixVariable")
-    {
-        warn(
-            built,
-            format!(
-                "ignored `{}`: matrix variables are not exported",
-                param.name
+    if let Some(name) = param_name(param, &["MatrixVariable"]) {
+        parameters.push(Parameter {
+            name,
+            location: ParamIn::Path,
+            required: parameter_required(param, optional),
+            description: if description.is_empty() {
+                "Spring matrix variable".into()
+            } else {
+                description
+            },
+            schema: schema_for(
+                world,
+                built,
+                &ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
             ),
-        );
+            style: Some("matrix".into()),
+        });
         return Ok(());
     }
     if param.annotations.iter().any(|name| name == "RequestBody")
@@ -1748,6 +1850,7 @@ fn bind_param(
                     description
                 },
                 schema: Schema::inline(SchemaBody::Map(Box::new(Schema::string()))),
+                style: None,
             });
             return Ok(());
         }
@@ -1765,6 +1868,7 @@ fn bind_param(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return Ok(());
     }
@@ -1782,6 +1886,7 @@ fn bind_param(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return Ok(());
     }
@@ -1912,6 +2017,7 @@ fn synthesize_path_params(paths: &[String], parameters: &mut Vec<Parameter>) {
                     String::new()
                 },
                 schema: Schema::string(),
+                style: None,
             });
         }
     }
@@ -1953,13 +2059,16 @@ fn warn_path_variable_mismatches(built: &mut Built, paths: &[String], parameters
 }
 
 /// Keep path params that match the template; drop annotation names Spring cannot bind.
+/// Matrix variables stay: they ride on a path segment and are not URI template names.
 fn drop_mismatched_path_variables(paths: &[String], parameters: &mut Vec<Parameter>) {
     let template_names = path_template_names(paths);
     if template_names.is_empty() {
         return;
     }
     parameters.retain(|parameter| {
-        parameter.location != ParamIn::Path || template_names.contains(&parameter.name)
+        parameter.location != ParamIn::Path
+            || parameter.style.as_deref() == Some("matrix")
+            || template_names.contains(&parameter.name)
     });
 }
 
@@ -2015,6 +2124,7 @@ fn expand_query(
                     Side::Both,
                     &mut Vec::new(),
                 ),
+                style: None,
             });
             return;
         }
@@ -2053,6 +2163,7 @@ fn expand_query(
                 Side::Both,
                 &mut Vec::new(),
             ),
+            style: None,
         });
         return;
     }
@@ -2069,6 +2180,7 @@ fn expand_query(
             required: false,
             description: format!("unresolved type `{name}`"),
             schema: Schema::inline(SchemaBody::Unresolved(name.clone())),
+            style: None,
         });
         return;
     };
@@ -2102,6 +2214,7 @@ fn expand_query(
             required: false,
             description: format!("unresolved type `{name}`"),
             schema: Schema::inline(SchemaBody::Unresolved(name.clone())),
+            style: None,
         });
         seen.remove(&world.types[index].name);
         return;
@@ -2126,6 +2239,7 @@ fn expand_query(
                     Side::Both,
                     &mut Vec::new(),
                 ),
+                style: None,
             });
         } else {
             expand_query(
@@ -3525,6 +3639,47 @@ fn is_request_param_map(ty: &Ty) -> bool {
     )
 }
 
+fn merge_media(mut base: Vec<String>, extra: &[String]) -> Vec<String> {
+    for raw in extra {
+        let value = resolve_media_type(raw);
+        if value.starts_with('!') {
+            continue;
+        }
+        if !base.contains(&value) {
+            base.push(value);
+        }
+    }
+    base
+}
+
+fn cors_of(annotation: &Node, source: &str) -> Cors {
+    let mut origins = ann_strings(annotation, source, "origins");
+    if origins.is_empty() {
+        origins = ann_strings(annotation, source, "value");
+    }
+    if origins.is_empty() {
+        origins.push("*".into());
+    }
+    let methods = ann_strings(annotation, source, "methods")
+        .into_iter()
+        .map(|method| {
+            method
+                .rsplit(['.', ':'])
+                .next()
+                .unwrap_or(&method)
+                .trim()
+                .to_owned()
+        })
+        .collect();
+    let headers = ann_strings(annotation, source, "allowedHeaders");
+    Cors {
+        origins,
+        methods,
+        headers,
+        credentials: ann_bool(annotation, source, "allowCredentials"),
+    }
+}
+
 fn export_request_conditions(
     built: &mut Built,
     class_expressions: &[String],
@@ -3571,6 +3726,7 @@ fn condition_parameter(expression: &str, location: ParamIn) -> Option<Parameter>
             required: false,
             description: format!("Spring condition: `{expression}` (must be absent)"),
             schema: Schema::string(),
+            style: None,
         });
     }
     if let Some((name, value)) = expression.split_once("!=") {
@@ -3585,6 +3741,7 @@ fn condition_parameter(expression: &str, location: ParamIn) -> Option<Parameter>
             required: false,
             description: format!("Spring condition: must not equal `{value}`"),
             schema: Schema::string(),
+            style: None,
         });
     }
     if let Some((name, value)) = expression.split_once('=') {
@@ -3599,6 +3756,7 @@ fn condition_parameter(expression: &str, location: ParamIn) -> Option<Parameter>
             required: true,
             description: format!("Spring condition: must equal `{value}`"),
             schema: Schema::string(),
+            style: None,
         });
     }
     Some(Parameter {
@@ -3607,6 +3765,7 @@ fn condition_parameter(expression: &str, location: ParamIn) -> Option<Parameter>
         required: true,
         description: "Spring request condition: must be present".into(),
         schema: Schema::string(),
+        style: None,
     })
 }
 
@@ -4479,6 +4638,94 @@ class PreferRequestMapping {
     }
 
     #[test]
+    fn version_cors_matrix_and_alias_for_media_are_exported() {
+        let versioned = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class Versioned {
+    @org.springframework.web.bind.annotation.GetMapping(path=\"/items\", version=\"1.0\")
+    String list() { return \"ok\"; }
+}
+",
+            (4, 11),
+        );
+        assert_eq!(versioned.operations[0].api_versions, vec!["1.0".to_owned()]);
+        assert!(
+            versioned.operations[0]
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "API-Version"),
+            "{:?}",
+            versioned.operations[0].parameters
+        );
+
+        let cors = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+@org.springframework.web.bind.annotation.CrossOrigin(origins=\"https://app.example\", allowCredentials=\"true\")
+class CorsController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/ping\")
+    String ping() { return \"ok\"; }
+}
+",
+            (5, 11),
+        );
+        let policy = cors.operations[0].cors.as_ref().expect("cors");
+        assert_eq!(policy.origins, vec!["https://app.example".to_owned()]);
+        assert_eq!(policy.credentials, Some(true));
+
+        let matrix = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class MatrixController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/pets/{petId}\")
+    String one(
+        @org.springframework.web.bind.annotation.PathVariable String petId,
+        @org.springframework.web.bind.annotation.MatrixVariable int q
+    ) { return petId; }
+}
+",
+            (5, 11),
+        );
+        let matrix_param = matrix.operations[0]
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "q")
+            .expect("matrix");
+        assert_eq!(matrix_param.style.as_deref(), Some("matrix"));
+
+        let media = analyze_source(
+            "\
+package shop;
+import java.lang.annotation.*;
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@org.springframework.web.bind.annotation.RequestMapping(method = org.springframework.web.bind.annotation.RequestMethod.POST)
+@interface JsonPost {
+    @org.springframework.core.annotation.AliasFor(annotation = org.springframework.web.bind.annotation.RequestMapping.class, attribute = \"path\")
+    String uri() default \"\";
+    @org.springframework.core.annotation.AliasFor(annotation = org.springframework.web.bind.annotation.RequestMapping.class, attribute = \"consumes\")
+    String[] contentType() default {};
+    @org.springframework.core.annotation.AliasFor(annotation = org.springframework.web.bind.annotation.RequestMapping.class, attribute = \"produces\")
+    String[] accept() default {};
+}
+@org.springframework.web.bind.annotation.RestController
+class MediaAlias {
+    @JsonPost(uri=\"/echo\", contentType=\"application/xml\", accept=\"text/plain\")
+    String echo(@org.springframework.web.bind.annotation.RequestBody String body) { return body; }
+}
+",
+            (16, 11),
+        );
+        assert_eq!(media.operations[0].urls, vec!["POST /echo".to_owned()]);
+        assert_eq!(media.operations[0].body_content, "application/xml");
+        assert_eq!(media.operations[0].response_content, "text/plain");
+    }
+
+    #[test]
     fn alias_for_response_status_view_and_request_param_map_are_supported() {
         let aliased = analyze_source(
             "\
@@ -4754,6 +5001,35 @@ class C {
                 .any(|warning| warning.contains("property placeholder")),
             "{:?}",
             placeholder.warnings
+        );
+
+        let mut config = Config::default();
+        config
+            .placeholders
+            .insert("api.prefix".into(), "/api/v1".into());
+        let resolved = analyze(
+            "/Resolved.java",
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class C {
+    @org.springframework.web.bind.annotation.GetMapping(\"${api.prefix}/users\")
+    String list() { return \"ok\"; }
+}
+",
+            Some((4, 11)),
+            &config,
+            &mut |_| Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(resolved.operations[0].paths, vec!["/api/v1/users".to_owned()]);
+        assert!(
+            !resolved
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("property placeholder")),
+            "{:?}",
+            resolved.warnings
         );
 
         let error = analyze(

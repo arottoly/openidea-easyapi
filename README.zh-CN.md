@@ -160,7 +160,7 @@ HTTP Client 索引只看 `*Controller.java`、`*Resource.java`、`*Api.java`、`
 - 目录名写入 OpenAPI tag。平台是否显示成多级目录，以导入器为准。
 - 平台只返回批次结果时，不编造逐条新增或更新数量。
 - 目前按简单名解析类型，不同包里的同名类可能冲突。
-- 未实现矩阵变量、Spring `${…}` 占位符、API `version` 属性，以及源码里看不见的 Lombok 访问器。
+- 未实现源码里看不见的 Lombok 访问器、`@ControllerAdvice` / `@ExceptionHandler`，以及 WebFlux `RouterFunction` 路由。
 - 没有 Properties 导出。
 - EasyYapi 的 Groovy、JavaScript 和 v3 过滤器只报告、不执行。
 - 这里跑过单元测试、Clippy 和 `openidea-plugin check`。没有在 OpenIDEA 窗口里点过右键。

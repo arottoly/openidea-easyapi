@@ -450,6 +450,28 @@ public final class CombineControllers {
 		}
 	}
 
+	@Target(ElementType.METHOD)
+	@Retention(RetentionPolicy.RUNTIME)
+	@RequestMapping(method = RequestMethod.POST)
+	public @interface JsonPost {
+		@AliasFor(annotation = RequestMapping.class, attribute = "path")
+		String uri() default "";
+
+		@AliasFor(annotation = RequestMapping.class, attribute = "consumes")
+		String[] contentType() default {};
+
+		@AliasFor(annotation = RequestMapping.class, attribute = "produces")
+		String[] accept() default {};
+	}
+
+	@RestController
+	public static class AliasForMedia {
+		@JsonPost(uri = "/echo", contentType = "application/xml", accept = "text/plain")
+		public String echo(@RequestBody String body) {
+			return body;
+		}
+	}
+
 	@RequestMapping("/iface")
 	public interface ItemApi {
 		@GetMapping("/items")

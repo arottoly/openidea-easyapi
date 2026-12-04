@@ -158,7 +158,7 @@ There is no `process:` capability. Tokens are not written into YAML, logs, the c
 - Category names are written as OpenAPI tags. Whether the platform shows them as nested folders depends on its importer.
 - Remote "created / updated / skipped" counts are not invented when the import response is only a batch result.
 - Simple type names can collide. `org.springframework.data.domain.Page` and a project type named `Page` are not distinguished by imports yet.
-- Matrix variables, Spring `${…}` property placeholders, API `version` attributes, and Lombok accessors that are not in the source are not implemented.
+- Lombok accessors that are not in the source, `@ControllerAdvice` / `@ExceptionHandler`, and WebFlux `RouterFunction` routes are not implemented.
 - Properties export is not implemented.
 - EasyYapi Groovy, JavaScript, and v3 filter syntax are reported and not executed.
 - This environment ran the unit tests, Clippy, and `openidea-plugin check`. It did not click through the OpenIDEA window.
