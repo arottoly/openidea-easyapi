@@ -621,6 +621,8 @@ mod tests {
             body_content: "application/json".into(),
             response: None,
             response_content: String::new(),
+            response_status: 204,
+            mapping_name: None,
             deprecated: false,
             authenticated: false,
             file: "UserController.java".into(),

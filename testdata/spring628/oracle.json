@@ -984,6 +984,15 @@
     "params" : [ ],
     "headers" : [ ]
   }, {
+    "controller" : "AliasForUri",
+    "handler" : "list",
+    "paths" : [ "/books" ],
+    "methods" : [ "GET" ],
+    "consumes" : [ ],
+    "produces" : [ ],
+    "params" : [ ],
+    "headers" : [ ]
+  }, {
     "controller" : "CatchAllPrefix",
     "handler" : "rooms",
     "paths" : [ "/hotels/booking/rooms" ],

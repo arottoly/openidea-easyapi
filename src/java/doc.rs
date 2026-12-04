@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 use super::parse::{
-    Mapping, annotation_arguments, annotation_declaration, annotation_name, annotations, children,
-    constants, merge_scope, node_text, parse_tree, read_mapping, visible,
+    Mapping, alias_for_map, annotation_arguments, annotation_declaration, annotation_name,
+    annotations, children, constants, merge_scope, node_text, parse_tree, read_mapping, visible,
 };
 use super::{offset, position};
 use crate::config::Config;
@@ -372,12 +372,15 @@ struct JType {
     class_methods: Vec<HttpMethod>,
     class_produces: Vec<String>,
     class_consumes: Vec<String>,
-    class_constraints: Vec<String>,
+    class_params: Vec<String>,
+    class_headers: Vec<String>,
     class_ignored: Vec<String>,
     class_error: Option<String>,
     meta_present: bool,
     meta_paths: Vec<String>,
     meta_methods: Vec<HttpMethod>,
+    /// `@RestController` (or `@ResponseBody` on the type) means JSON/body responses.
+    rest: bool,
     description: String,
     ignored_properties: Vec<String>,
     tag: String,
@@ -431,6 +434,10 @@ struct JMethod {
     consumes: Vec<String>,
     inherited: bool,
     docs: JavaDoc,
+    /// From `@ResponseStatus` / `@ResponseStatus(code=…)`.
+    response_status: Option<u16>,
+    /// Method-level `@ResponseBody` (also implied by `@RestController`).
+    response_body: bool,
 }
 
 #[derive(Clone)]
@@ -623,11 +630,17 @@ fn extract_type(
                 paths: Vec::new(),
                 methods: Vec::new(),
                 ignored_siblings: Vec::new(),
-                constraints: Vec::new(),
+                params: Vec::new(),
+                headers: Vec::new(),
+                name: None,
             },
             Some(error),
         ),
     };
+    let type_annotations: Vec<_> = annotations(node)
+        .into_iter()
+        .map(|annotation| annotation_name(annotation, source))
+        .collect();
     let mut ty = JType {
         path: path.to_owned(),
         package: package.to_owned(),
@@ -638,19 +651,23 @@ fn extract_type(
         fields: Vec::new(),
         enum_constants: Vec::new(),
         methods: Vec::new(),
-        controller: annotations(node).into_iter().any(|annotation| {
-            spring::is_controller_stereotype(&annotation_name(annotation, source))
-        }),
+        controller: type_annotations
+            .iter()
+            .any(|simple| spring::is_controller_stereotype(simple)),
         class_paths: mapping.0.paths,
         class_methods: mapping.0.methods,
         class_produces: media_list(node, source, "produces"),
         class_consumes: media_list(node, source, "consumes"),
-        class_constraints: mapping.0.constraints,
+        class_params: mapping.0.params,
+        class_headers: mapping.0.headers,
         class_ignored: mapping.0.ignored_siblings,
         class_error: mapping.1,
         meta_present: false,
         meta_paths: Vec::new(),
         meta_methods: Vec::new(),
+        rest: type_annotations.iter().any(|simple| {
+            simple == "RestController" || simple == "ResponseBody"
+        }),
         description: doc_text(node, source),
         ignored_properties: ignored_properties(node, source),
         tag: tag_of(node, source),
@@ -680,7 +697,8 @@ fn extract_type(
         ty.class_methods.clear();
         ty.class_produces.clear();
         ty.class_consumes.clear();
-        ty.class_constraints.clear();
+        ty.class_params.clear();
+        ty.class_headers.clear();
         ty.class_ignored.clear();
     }
     if let Some(body) = body_of(node) {
@@ -729,16 +747,30 @@ fn extract_method(
                 paths: Vec::new(),
                 methods: Vec::new(),
                 ignored_siblings: Vec::new(),
-                constraints: Vec::new(),
+                params: Vec::new(),
+                headers: Vec::new(),
+                name: None,
             },
             Some(error),
         ),
     };
     let mut unhandled = Vec::new();
+    let mut response_status = None;
+    let mut response_body = false;
     for annotation in annotations(node) {
         let simple = annotation_name(annotation, source);
+        if simple == "ResponseBody" {
+            response_body = true;
+        }
+        if simple == "ResponseStatus" {
+            response_status = response_status_of(&annotation, source);
+        }
         let handled = spring::mapping_spec(&simple).is_some()
-            || annotation_declaration(root, &simple, source).is_some();
+            || annotation_declaration(root, &simple, source).is_some()
+            || matches!(
+                simple.as_str(),
+                "ResponseBody" | "ResponseStatus" | "CrossOrigin" | "ModelAttribute"
+            );
         if !handled {
             unhandled.push(simple);
         }
@@ -794,6 +826,8 @@ fn extract_method(
         consumes: media_list(node, source, "consumes"),
         inherited: false,
         docs,
+        response_status,
+        response_body,
     })
 }
 
@@ -1096,7 +1130,10 @@ fn use_site_paths(source: &str, start: usize, annotation: &str) -> Result<Vec<St
     let enclosing = enclosing_of(method, source);
     for node in annotations(method) {
         if annotation_name(node, source) == annotation {
-            return Ok(annotation_arguments(node, source, &scope, &enclosing)?.0);
+            let aliases = annotation_declaration(root, annotation, source)
+                .map(|decl| alias_for_map(decl, source))
+                .unwrap_or_default();
+            return Ok(annotation_arguments(node, source, &scope, &enclosing, &aliases)?.0);
         }
     }
     Ok(Vec::new())
@@ -1156,12 +1193,14 @@ fn placeholder(path: &str, name: &str, _error: &str) -> JType {
         class_methods: Vec::new(),
         class_produces: Vec::new(),
         class_consumes: Vec::new(),
-        class_constraints: Vec::new(),
+        class_params: Vec::new(),
+        class_headers: Vec::new(),
         class_ignored: Vec::new(),
         class_error: None,
         meta_present: false,
         meta_paths: Vec::new(),
         meta_methods: Vec::new(),
+        rest: false,
         description: String::new(),
         ignored_properties: Vec::new(),
         tag: String::new(),
@@ -1216,20 +1255,6 @@ fn operation_of(
             ),
         );
     }
-    for name in method
-        .mapping
-        .constraints
-        .iter()
-        .chain(ty.class_constraints.iter())
-    {
-        warn(
-            built,
-            format!(
-                "`{name}` on `{}.{}` is not exported; Spring still applies it to the request",
-                ty.name, method.name
-            ),
-        );
-    }
     let paths = urls
         .iter()
         .map(|line| {
@@ -1269,6 +1294,20 @@ fn operation_of(
             &mut bindings,
         )?;
     }
+    export_request_conditions(
+        built,
+        &ty.class_params,
+        &method.mapping.params,
+        ParamIn::Query,
+        &mut parameters,
+    );
+    export_request_conditions(
+        built,
+        &ty.class_headers,
+        &method.mapping.headers,
+        ParamIn::Header,
+        &mut parameters,
+    );
     synthesize_path_params(&paths, &mut parameters);
     warn_path_variable_mismatches(built, &paths, &parameters);
     drop_mismatched_path_variables(&paths, &mut parameters);
@@ -1342,7 +1381,16 @@ fn operation_of(
             ),
         );
     }
-    let (response, response_content) = response_of(world, built, method, produces);
+    let (response, response_content) = response_of(world, built, ty, method, produces);
+    let response_status = method.response_status.unwrap_or(
+        if response.is_none()
+            && (response_content.is_empty() || response_content == "application/json")
+        {
+            204
+        } else {
+            200
+        },
+    );
     let path_for_category = urls
         .first()
         .and_then(|line| line.split_once(' ').map(|(_, path)| path.to_owned()))
@@ -1427,6 +1475,8 @@ fn operation_of(
         body_required,
         response,
         response_content,
+        response_status,
+        mapping_name: method.mapping.name.clone(),
         deprecated: method.deprecated,
         authenticated: method.authenticated
             || method.unhandled.iter().any(|name| {
@@ -1661,15 +1711,66 @@ fn bind_param(
         body_content.clear();
         return Ok(());
     }
+    if param.annotations.iter().any(|name| name == "ModelAttribute") {
+        let prefix = param_name(param, &["ModelAttribute"]).unwrap_or_else(|| param.name.clone());
+        expand_query(
+            world,
+            built,
+            &ty,
+            &prefix,
+            0,
+            &mut BTreeSet::new(),
+            parameters,
+        );
+        return Ok(());
+    }
     if param
         .annotations
         .iter()
         .any(|name| name == "RequestParam" || name == "QueryParam")
-        || is_simple(world, &ty)
     {
+        if is_request_param_map(&ty) {
+            warn(
+                built,
+                format!(
+                    "`@RequestParam {}` binds every query parameter; exported as a free-form query map",
+                    param.name
+                ),
+            );
+            parameters.push(Parameter {
+                name: param_name(param, &["RequestParam", "QueryParam"])
+                    .unwrap_or_else(|| param.name.clone()),
+                location: ParamIn::Query,
+                required: false,
+                description: if description.is_empty() {
+                    "all query parameters".into()
+                } else {
+                    description
+                },
+                schema: Schema::inline(SchemaBody::Map(Box::new(Schema::string()))),
+            });
+            return Ok(());
+        }
         parameters.push(Parameter {
             name: param_name(param, &["RequestParam", "QueryParam"])
                 .unwrap_or_else(|| param.name.clone()),
+            location: ParamIn::Query,
+            required: parameter_required(param, optional),
+            description,
+            schema: schema_for(
+                world,
+                built,
+                &ty,
+                &BTreeMap::new(),
+                Side::Both,
+                &mut Vec::new(),
+            ),
+        });
+        return Ok(());
+    }
+    if is_simple(world, &ty) {
+        parameters.push(Parameter {
+            name: param.name.clone(),
             location: ParamIn::Query,
             required: parameter_required(param, optional),
             description,
@@ -2456,7 +2557,16 @@ fn unwrap_response(ty: &Ty) -> Ty {
     }
     if matches!(
         name.as_str(),
-        "ResponseEntity" | "HttpEntity" | "Optional" | "Mono" | "CompletableFuture" | "Future"
+        "ResponseEntity"
+            | "HttpEntity"
+            | "Optional"
+            | "Mono"
+            | "CompletableFuture"
+            | "Future"
+            | "DeferredResult"
+            | "Callable"
+            | "WebAsyncTask"
+            | "ListenableFuture"
     ) {
         return args
             .first()
@@ -3260,6 +3370,7 @@ fn listed<'a>(method: &'a [String], class: &'a [String]) -> &'a [String] {
 fn response_of(
     world: &mut World,
     built: &mut Built,
+    ty: &JType,
     method: &JMethod,
     produces_list: &[String],
 ) -> (Option<Schema>, String) {
@@ -3291,6 +3402,22 @@ fn response_of(
         return (schema, "text/event-stream".into());
     }
     let response_ty = unwrap_response(&method.ret);
+    // `@Controller` without `@ResponseBody` returning String is a view name, not a body.
+    if !ty.rest
+        && !method.response_body
+        && produces.is_none()
+        && matches!(&response_ty, Ty::Named { name, array, args }
+            if name == "String" && !*array && args.is_empty())
+    {
+        warn(
+            built,
+            format!(
+                "`{}.{}` looks like a Spring MVC view name; no response body is exported",
+                ty.name, method.name
+            ),
+        );
+        return (None, String::new());
+    }
     match &response_ty {
         Ty::Void => (None, String::new()),
         Ty::Named { name, .. } if name == "void" || name == "Void" => (None, String::new()),
@@ -3389,6 +3516,141 @@ fn is_multipart(ty: &Ty) -> bool {
 
 fn is_collection(ty: &Ty) -> bool {
     matches!(ty.simple(), "List" | "Set" | "Collection" | "Iterable")
+}
+
+fn is_request_param_map(ty: &Ty) -> bool {
+    matches!(
+        ty.simple(),
+        "Map" | "MultiValueMap" | "HttpHeaders" | "MultiValueMapAdapter"
+    )
+}
+
+fn export_request_conditions(
+    built: &mut Built,
+    class_expressions: &[String],
+    method_expressions: &[String],
+    location: ParamIn,
+    parameters: &mut Vec<Parameter>,
+) {
+    let mut seen = BTreeSet::new();
+    for expression in class_expressions.iter().chain(method_expressions.iter()) {
+        if !seen.insert(expression.clone()) {
+            continue;
+        }
+        let Some(parameter) = condition_parameter(expression, location) else {
+            warn(
+                built,
+                format!(
+                    "could not export request condition `{expression}` as an OpenAPI parameter"
+                ),
+            );
+            continue;
+        };
+        if parameters.iter().any(|existing| {
+            existing.location == parameter.location && existing.name == parameter.name
+        }) {
+            continue;
+        }
+        parameters.push(parameter);
+    }
+}
+
+fn condition_parameter(expression: &str, location: ParamIn) -> Option<Parameter> {
+    let expression = expression.trim();
+    if expression.is_empty() {
+        return None;
+    }
+    if let Some(name) = expression.strip_prefix('!') {
+        let name = name.trim();
+        if name.is_empty() || name.contains('=') {
+            return None;
+        }
+        return Some(Parameter {
+            name: name.to_owned(),
+            location,
+            required: false,
+            description: format!("Spring condition: `{expression}` (must be absent)"),
+            schema: Schema::string(),
+        });
+    }
+    if let Some((name, value)) = expression.split_once("!=") {
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() {
+            return None;
+        }
+        return Some(Parameter {
+            name: name.to_owned(),
+            location,
+            required: false,
+            description: format!("Spring condition: must not equal `{value}`"),
+            schema: Schema::string(),
+        });
+    }
+    if let Some((name, value)) = expression.split_once('=') {
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() {
+            return None;
+        }
+        return Some(Parameter {
+            name: name.to_owned(),
+            location,
+            required: true,
+            description: format!("Spring condition: must equal `{value}`"),
+            schema: Schema::string(),
+        });
+    }
+    Some(Parameter {
+        name: expression.to_owned(),
+        location,
+        required: true,
+        description: "Spring request condition: must be present".into(),
+        schema: Schema::string(),
+    })
+}
+
+fn response_status_of(annotation: &Node, source: &str) -> Option<u16> {
+    if let Some(code) = ann_string(annotation, source, &["code", "value"]) {
+        return resolve_http_status(&code);
+    }
+    None
+}
+
+fn resolve_http_status(raw: &str) -> Option<u16> {
+    let name = raw
+        .rsplit(['.', ':'])
+        .next()
+        .unwrap_or(raw)
+        .trim();
+    match name {
+        "CONTINUE" => Some(100),
+        "OK" => Some(200),
+        "CREATED" => Some(201),
+        "ACCEPTED" => Some(202),
+        "NO_CONTENT" => Some(204),
+        "MOVED_PERMANENTLY" => Some(301),
+        "FOUND" => Some(302),
+        "SEE_OTHER" => Some(303),
+        "NOT_MODIFIED" => Some(304),
+        "TEMPORARY_REDIRECT" => Some(307),
+        "PERMANENT_REDIRECT" => Some(308),
+        "BAD_REQUEST" => Some(400),
+        "UNAUTHORIZED" => Some(401),
+        "FORBIDDEN" => Some(403),
+        "NOT_FOUND" => Some(404),
+        "METHOD_NOT_ALLOWED" => Some(405),
+        "CONFLICT" => Some(409),
+        "GONE" => Some(410),
+        "UNSUPPORTED_MEDIA_TYPE" => Some(415),
+        "UNPROCESSABLE_ENTITY" => Some(422),
+        "TOO_MANY_REQUESTS" => Some(429),
+        "INTERNAL_SERVER_ERROR" => Some(500),
+        "NOT_IMPLEMENTED" => Some(501),
+        "BAD_GATEWAY" => Some(502),
+        "SERVICE_UNAVAILABLE" => Some(503),
+        other => other.parse().ok(),
+    }
 }
 
 fn push_part(body: &mut Option<Schema>, content: &mut String, name: &str, schema: Schema) {
@@ -4183,11 +4445,11 @@ class OrdersController {
             api.warnings
         );
         assert!(
-            api.warnings
-                .iter()
-                .any(|warning| warning.contains("`params`")),
+            api.operations[0].parameters.iter().any(|parameter| {
+                parameter.name == "kind" && parameter.location == ParamIn::Query
+            }),
             "{:?}",
-            api.warnings
+            api.operations[0].parameters
         );
 
         // Spring 6.2.8 keeps @RequestMapping over composed shortcuts on the same element.
@@ -4214,6 +4476,86 @@ class PreferRequestMapping {
             "{:?}",
             prefer.warnings
         );
+    }
+
+    #[test]
+    fn alias_for_response_status_view_and_request_param_map_are_supported() {
+        let aliased = analyze_source(
+            "\
+package shop;
+import java.lang.annotation.*;
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@org.springframework.web.bind.annotation.RequestMapping(method = org.springframework.web.bind.annotation.RequestMethod.GET)
+@interface GetJson {
+    @org.springframework.core.annotation.AliasFor(annotation = org.springframework.web.bind.annotation.RequestMapping.class, attribute = \"path\")
+    String uri() default \"\";
+}
+@org.springframework.web.bind.annotation.RestController
+class AliasController {
+    @GetJson(uri = \"/books\")
+    String list() { return \"ok\"; }
+}
+",
+            (14, 11),
+        );
+        assert_eq!(aliased.operations[0].urls, vec!["GET /books".to_owned()]);
+
+        let created = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class CreatedController {
+    @org.springframework.web.bind.annotation.PostMapping(\"/items\")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    String create() { return \"ok\"; }
+}
+",
+            (5, 11),
+        );
+        assert_eq!(created.operations[0].response_status, 201);
+
+        let view = analyze_source(
+            "\
+package shop;
+@org.springframework.stereotype.Controller
+@org.springframework.web.bind.annotation.RequestMapping(\"/mvc\")
+class PageController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/page\")
+    String page() { return \"page\"; }
+}
+",
+            (5, 11),
+        );
+        assert!(view.operations[0].response.is_none(), "{:?}", view.operations[0]);
+        assert!(
+            view.warnings
+                .iter()
+                .any(|warning| warning.contains("view name")),
+            "{:?}",
+            view.warnings
+        );
+
+        let map_params = analyze_source(
+            "\
+package shop;
+@org.springframework.web.bind.annotation.RestController
+class MapController {
+    @org.springframework.web.bind.annotation.GetMapping(\"/search\")
+    String search(@org.springframework.web.bind.annotation.RequestParam java.util.Map<String, String> all) {
+        return \"ok\";
+    }
+}
+",
+            (4, 11),
+        );
+        let parameter = &map_params.operations[0].parameters[0];
+        assert_eq!(parameter.name, "all");
+        assert_eq!(parameter.location, ParamIn::Query);
+        assert!(matches!(
+            &parameter.schema,
+            Schema::Inline(inline) if matches!(inline.body, SchemaBody::Map(_))
+        ));
     }
 
     #[test]
@@ -4434,7 +4776,7 @@ class OrdersController {
     }
 
     #[test]
-    fn a_method_header_condition_is_warned_without_changing_the_verb() {
+    fn a_method_header_condition_is_exported_without_changing_the_verb() {
         let api = analyze_source(
             "\
 package shop;
@@ -4448,11 +4790,11 @@ class OrdersController {
         );
         assert_eq!(api.operations[0].urls, vec!["GET /orders".to_owned()]);
         assert!(
-            api.warnings
-                .iter()
-                .any(|warning| warning.contains("`headers`")),
+            api.operations[0].parameters.iter().any(|parameter| {
+                parameter.name == "X-Tenant" && parameter.location == ParamIn::Header
+            }),
             "{:?}",
-            api.warnings
+            api.operations[0].parameters
         );
     }
 

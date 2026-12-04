@@ -35,8 +35,12 @@ pub(crate) struct Mapping {
     pub methods: Vec<HttpMethod>,
     /// Later Spring mapping annotations. Spring Framework uses only the first.
     pub ignored_siblings: Vec<String>,
-    /// `params` or `headers`. These narrow the request and are not exported.
-    pub constraints: Vec<String>,
+    /// `params` expressions (`token`, `a=1`, `!debug`).
+    pub params: Vec<String>,
+    /// `headers` expressions after Content-Type / Accept are folded into media.
+    pub headers: Vec<String>,
+    /// Mapping name from `@RequestMapping(name=…)`.
+    pub name: Option<String>,
 }
 
 pub(crate) fn read_mapping(
@@ -52,7 +56,9 @@ pub(crate) fn read_mapping(
         paths: Vec::new(),
         methods: Vec::new(),
         ignored_siblings: Vec::new(),
-        constraints: Vec::new(),
+        params: Vec::new(),
+        headers: Vec::new(),
+        name: None,
     };
     let mut bare_verb = false;
     let mut spring_taken = false;
@@ -77,12 +83,12 @@ pub(crate) fn read_mapping(
                 spring_taken = true;
             }
             mapping.present = true;
-            for name in constraint_attributes(annotation, source) {
-                if !mapping.constraints.contains(&name) {
-                    mapping.constraints.push(name);
-                }
+            merge_constraint_expressions(&mut mapping, annotation, source);
+            if mapping.name.is_none() {
+                mapping.name = ann_name(annotation, source);
             }
-            let (paths, methods) = annotation_arguments(annotation, source, scope, enclosing)?;
+            let (paths, methods) =
+                annotation_arguments(annotation, source, scope, enclosing, &BTreeMap::new())?;
             let contributed = !paths.is_empty();
             if contributed {
                 mapping.paths.extend(paths);
@@ -119,19 +125,35 @@ pub(crate) fn read_mapping(
             root,
             stack,
         )?;
+        let aliases = alias_for_map(decl, source);
         stack.pop();
         if !meta.present {
             continue;
         }
         mapping.present = true;
-        let (paths, _) = annotation_arguments(annotation, source, scope, enclosing)?;
+        let (paths, methods) =
+            annotation_arguments(annotation, source, scope, enclosing, &aliases)?;
         if paths.is_empty() {
             mapping.paths.extend(meta.paths);
         } else {
             mapping.paths.extend(paths);
         }
         if mapping.methods.is_empty() {
-            mapping.methods.extend(meta.methods);
+            if methods.is_empty() {
+                mapping.methods.extend(meta.methods);
+            } else {
+                mapping.methods.extend(methods);
+            }
+        }
+        for expression in meta.params {
+            push_unique(&mut mapping.params, expression);
+        }
+        for expression in meta.headers {
+            push_unique(&mut mapping.headers, expression);
+        }
+        merge_constraint_expressions(&mut mapping, annotation, source);
+        if mapping.name.is_none() {
+            mapping.name = meta.name.or_else(|| ann_name(annotation, source));
         }
     }
     if mapping.paths.is_empty() && bare_verb {
@@ -168,6 +190,7 @@ pub(crate) fn annotation_arguments(
     source: &str,
     scope: &Scope,
     enclosing: &[String],
+    aliases: &BTreeMap<String, String>,
 ) -> Result<(Vec<String>, Vec<HttpMethod>), String> {
     let mut paths = Vec::new();
     let mut methods = Vec::new();
@@ -194,11 +217,15 @@ pub(crate) fn annotation_arguments(
                 .ok_or_else(|| missing(pair, "annotation key"))?,
             source,
         );
+        let spring_key = aliases
+            .get(key)
+            .map(String::as_str)
+            .unwrap_or(key);
         let value = visible(
             pair.child_by_field_name("value")
                 .ok_or_else(|| missing(pair, "annotation value"))?,
         );
-        match key {
+        match spring_key {
             "value" => value_paths = Some(path_list(value, source, scope, enclosing)?),
             "path" => path_paths = Some(path_list(value, source, scope, enclosing)?),
             "method" => methods.extend(method_list(value, source)?),
@@ -219,41 +246,20 @@ pub(crate) fn annotation_arguments(
     Ok((paths, methods))
 }
 
-fn constraint_attributes(annotation: Node, source: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let Some(args) = annotation.child_by_field_name("arguments") else {
-        return found;
-    };
-    for (_, child) in children(args) {
-        if child.kind() != "element_value_pair" {
-            continue;
-        }
-        let Some(key) = child.child_by_field_name("key") else {
-            continue;
-        };
-        let name = node_text(key, source);
-        match name {
-            "params" if !found.iter().any(|seen| seen == name) => {
-                found.push(name.to_owned());
-            }
-            "headers" if !found.iter().any(|seen| seen == name) => {
-                // Content-Type / Accept are folded into consumes/produces like Spring.
-                // Only warn when other header conditions remain.
-                let expressions = header_expressions(annotation, source);
-                if expressions.iter().any(|expression| {
-                    let lower = expression.to_ascii_lowercase();
-                    !lower.starts_with("content-type") && !lower.starts_with("accept")
-                }) {
-                    found.push(name.to_owned());
-                }
-            }
-            _ => {}
-        }
+fn merge_constraint_expressions(mapping: &mut Mapping, annotation: Node, source: &str) {
+    for expression in named_expressions(annotation, source, "params") {
+        push_unique(&mut mapping.params, expression);
     }
-    found
+    for expression in named_expressions(annotation, source, "headers") {
+        let lower = expression.to_ascii_lowercase();
+        if lower.starts_with("content-type") || lower.starts_with("accept") {
+            continue;
+        }
+        push_unique(&mut mapping.headers, expression);
+    }
 }
 
-fn header_expressions(annotation: Node, source: &str) -> Vec<String> {
+fn named_expressions(annotation: Node, source: &str, key: &str) -> Vec<String> {
     let Some(args) = annotation.child_by_field_name("arguments") else {
         return Vec::new();
     };
@@ -261,10 +267,10 @@ fn header_expressions(annotation: Node, source: &str) -> Vec<String> {
         if child.kind() != "element_value_pair" {
             continue;
         }
-        let Some(key) = child.child_by_field_name("key") else {
+        let Some(name) = child.child_by_field_name("key") else {
             continue;
         };
-        if node_text(key, source) != "headers" {
+        if node_text(name, source) != key {
             continue;
         }
         let Some(value) = child.child_by_field_name("value") else {
@@ -282,6 +288,127 @@ fn header_expressions(annotation: Node, source: &str) -> Vec<String> {
         return vec![unquote_annotation(node_text(value, source))];
     }
     Vec::new()
+}
+
+fn ann_name(annotation: Node, source: &str) -> Option<String> {
+    let args = annotation.child_by_field_name("arguments")?;
+    for (_, child) in children(args) {
+        if child.kind() != "element_value_pair" {
+            continue;
+        }
+        let Some(key) = child.child_by_field_name("key") else {
+            continue;
+        };
+        if node_text(key, source) != "name" {
+            continue;
+        }
+        let Some(value) = child.child_by_field_name("value") else {
+            continue;
+        };
+        let text = unquote_annotation(node_text(visible(value), source));
+        if text.is_empty() {
+            return None;
+        }
+        return Some(text);
+    }
+    None
+}
+
+fn push_unique(values: &mut Vec<String>, value: String) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+/// Map composed-annotation attributes to `@RequestMapping` attributes via `@AliasFor`.
+pub(crate) fn alias_for_map(decl: Node, source: &str) -> BTreeMap<String, String> {
+    let mut aliases = BTreeMap::new();
+    let Some(body) = decl.child_by_field_name("body").or_else(|| {
+        children(decl)
+            .into_iter()
+            .map(|(_, child)| child)
+            .find(|child| child.kind() == "annotation_type_body")
+    }) else {
+        return aliases;
+    };
+    for (_, child) in children(body) {
+        if child.kind() != "annotation_type_element_declaration" {
+            continue;
+        }
+        let Some(name_node) = child.child_by_field_name("name") else {
+            continue;
+        };
+        let local = node_text(name_node, source).to_owned();
+        let Some(attribute) = alias_for_attribute(child, source, &local) else {
+            continue;
+        };
+        aliases.insert(local, attribute);
+    }
+    aliases
+}
+
+fn alias_for_attribute(element: Node, source: &str, local: &str) -> Option<String> {
+    for annotation in annotations(element) {
+        if annotation_name(annotation, source) != "AliasFor" {
+            continue;
+        }
+        let mut annotation_target = None;
+        let mut attribute = None;
+        let Some(args) = annotation.child_by_field_name("arguments") else {
+            return Some(local.to_owned());
+        };
+        for (_, child) in children(args) {
+            if child.kind() != "element_value_pair" {
+                // Bare value on @AliasFor is unusual; ignore.
+                continue;
+            }
+            let Some(key) = child.child_by_field_name("key") else {
+                continue;
+            };
+            let Some(value) = child.child_by_field_name("value") else {
+                continue;
+            };
+            match node_text(key, source) {
+                "annotation" => {
+                    annotation_target = Some(class_literal_name(visible(value), source));
+                }
+                "attribute" | "value" => {
+                    attribute = Some(unquote_annotation(node_text(visible(value), source)));
+                }
+                _ => {}
+            }
+        }
+        if annotation_target
+            .as_deref()
+            .is_some_and(|name| name != "RequestMapping")
+        {
+            continue;
+        }
+        return Some(attribute.unwrap_or_else(|| local.to_owned()));
+    }
+    None
+}
+
+fn class_literal_name(node: Node, source: &str) -> String {
+    let node = visible(node);
+    if node.kind() == "field_access" {
+        let field = node
+            .child_by_field_name("field")
+            .map(|field| node_text(field, source))
+            .unwrap_or("");
+        if field == "class"
+            && let Some(object) = node.child_by_field_name("object")
+        {
+            return last_identifier(object, source);
+        }
+    }
+    let text = node_text(node, source);
+    text.strip_suffix(".class")
+        .unwrap_or(text)
+        .rsplit('.')
+        .next()
+        .unwrap_or(text)
+        .to_owned()
 }
 
 fn unquote_annotation(text: &str) -> String {

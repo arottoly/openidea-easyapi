@@ -125,7 +125,7 @@ profiles:
 - `@FeignClient` 标为出站客户端，默认不和控制器一起上传。
 - Jakarta REST 的 `@Path` 与动词注解，以及 `@PathParam`、`@QueryParam`、`@HeaderParam`、`@BeanParam`、`@Consumes`、`@Produces`，走同一套 schema。
 - 本文件的 `static final String` 和接口常量。其它文件里的常量按简单名读取；读不到就失败。
-- 自身带有映射注解的组合注解。使用处的 `value` / `path` 覆盖元注解路径。不实现完整的 `@AliasFor`。
+- 自身带有映射注解的组合注解。使用处的 `value` / `path`，以及指向 `@RequestMapping` 属性的 `@AliasFor` 重映射。
 - DTO、VO、Record、枚举、父类字段、集合、Map，以及嵌套泛型。
 - Jackson 读写差异、校验注解、Swagger 说明。
 - Javadoc 摘要、正文和标准标签。`@throws` 不会被猜成 HTTP 状态。`@api.*` 只影响文档。
@@ -160,7 +160,7 @@ HTTP Client 索引只看 `*Controller.java`、`*Resource.java`、`*Api.java`、`
 - 目录名写入 OpenAPI tag。平台是否显示成多级目录，以导入器为准。
 - 平台只返回批次结果时，不编造逐条新增或更新数量。
 - 目前按简单名解析类型，不同包里的同名类可能冲突。
-- 未实现完整的 `@AliasFor`、矩阵变量，以及源码里看不见的 Lombok 访问器。
+- 未实现矩阵变量、Spring `${…}` 占位符、API `version` 属性，以及源码里看不见的 Lombok 访问器。
 - 没有 Properties 导出。
 - EasyYapi 的 Groovy、JavaScript 和 v3 过滤器只报告、不执行。
 - 这里跑过单元测试、Clippy 和 `openidea-plugin check`。没有在 OpenIDEA 窗口里点过右键。

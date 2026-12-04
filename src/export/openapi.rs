@@ -86,12 +86,20 @@ fn unique_operation_id(
     operation: &Operation,
     verb: HttpMethod,
 ) -> String {
-    let base = format!(
-        "{}_{}_{}",
-        operation.class_name,
-        operation.method_name,
-        verb.as_str()
-    );
+    let base = if let Some(name) = operation
+        .mapping_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
+        name.to_owned()
+    } else {
+        format!(
+            "{}_{}_{}",
+            operation.class_name,
+            operation.method_name,
+            verb.as_str()
+        )
+    };
     if used.insert(base.clone()) {
         return base;
     }
@@ -171,11 +179,13 @@ fn operation_value(api: &ApiFile, operation: &Operation, operation_id: &str) -> 
             }),
         );
     }
+    let status_key = operation.response_status.to_string();
+    let status_description = http_status_description(operation.response_status);
     let responses = if let Some(response) = &operation.response {
         let example = example_of(response, api);
         json!({
-            "200": {
-                "description": "OK",
+            status_key: {
+                "description": status_description,
                 "content": content_object(&operation.response_content, response, &example)
             }
         })
@@ -187,12 +197,32 @@ fn operation_value(api: &ApiFile, operation: &Operation, operation_id: &str) -> 
             operation.response_content.clone(),
             json!({"schema": {"type": "string", "description": "no static schema"}}),
         );
-        json!({"200": {"description": "OK", "content": Value::Object(content)}})
+        json!({status_key: {"description": status_description, "content": Value::Object(content)}})
     } else {
-        json!({"204": {"description": "No Content"}})
+        json!({status_key: {"description": status_description}})
     };
     value.insert("responses".into(), responses);
     Value::Object(value)
+}
+
+fn http_status_description(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        500 => "Internal Server Error",
+        _ => "Response",
+    }
 }
 
 fn example_of(schema: &Schema, api: &ApiFile) -> Value {

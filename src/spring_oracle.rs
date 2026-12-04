@@ -310,27 +310,43 @@ fn handler_mappings_match_spring_framework_6_2_8() {
                 }
             }
 
-            if !string_list(&row["params"]).is_empty()
-                && !api
-                    .warnings
+            let spring_params = string_list(&row["params"]);
+            if !spring_params.is_empty() {
+                let exported: BTreeSet<String> = api
+                    .operations
                     .iter()
-                    .any(|warning| warning.contains("`params`"))
-            {
-                failures.push(format!(
-                    "{controller}.{handler} expected a params warning for {:?}",
-                    string_list(&row["params"])
-                ));
+                    .filter(|operation| operation.method_name == handler)
+                    .flat_map(|operation| operation.parameters.iter())
+                    .filter(|parameter| parameter.location == crate::model::ParamIn::Query)
+                    .map(|parameter| parameter.name.clone())
+                    .collect();
+                for expression in &spring_params {
+                    let name = condition_name(expression);
+                    if !exported.contains(name) {
+                        failures.push(format!(
+                            "{controller}.{handler} expected query param `{name}` from params {spring_params:?}; have {exported:?}"
+                        ));
+                    }
+                }
             }
-            if !string_list(&row["headers"]).is_empty()
-                && !api
-                    .warnings
+            let spring_headers = string_list(&row["headers"]);
+            if !spring_headers.is_empty() {
+                let exported: BTreeSet<String> = api
+                    .operations
                     .iter()
-                    .any(|warning| warning.contains("`headers`"))
-            {
-                failures.push(format!(
-                    "{controller}.{handler} expected a headers warning for {:?}",
-                    string_list(&row["headers"])
-                ));
+                    .filter(|operation| operation.method_name == handler)
+                    .flat_map(|operation| operation.parameters.iter())
+                    .filter(|parameter| parameter.location == crate::model::ParamIn::Header)
+                    .map(|parameter| parameter.name.clone())
+                    .collect();
+                for expression in &spring_headers {
+                    let name = condition_name(expression);
+                    if !exported.contains(name) {
+                        failures.push(format!(
+                            "{controller}.{handler} expected header `{name}` from headers {spring_headers:?}; have {exported:?}"
+                        ));
+                    }
+                }
             }
             if controller == "PathVarMismatch"
                 && !api
@@ -502,4 +518,18 @@ fn nested_path_vars_are_not_also_query_params() {
             "{file}: path names must not also be query: {query:?}"
         );
     }
+}
+
+fn condition_name(expression: &str) -> &str {
+    let expression = expression.trim();
+    if let Some(rest) = expression.strip_prefix('!') {
+        if rest.contains('=') {
+            return rest.split_once('=').map(|(name, _)| name).unwrap_or(rest).trim();
+        }
+        return rest.trim();
+    }
+    expression
+        .split_once('=')
+        .map(|(name, _)| name.trim())
+        .unwrap_or(expression)
 }

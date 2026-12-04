@@ -39,7 +39,7 @@ OpenIDEA 插件：选中 Spring MVC 方法，解析一次，再复制、预览�
 - 紧贴方法、中间只有空白和注释的 Javadoc 算该方法；中间隔着空行则选中整个类型。
 - 路径常量是 `static final String` 和接口常量。其它文件按简单名加载；加载不到就报 `constant \`ApiPaths.BOOKS\` is not defined in this file`，不要猜路径。
 - 内层类型的 `@RequestMapping` 不继承外层类的前缀。
-- 组合注解只处理一种情况：注解声明自身带有 Spring 映射注解。使用处的 `value` / `path` 覆盖元注解路径。不实现完整的 `@AliasFor`。
+- 组合注解：注解声明自身带有 Spring 映射注解时生效。使用处的 `value` / `path`，以及 `@AliasFor` 到 `@RequestMapping` 属性（如 `path`、`method`）的重映射会合并进导出。
 - 找不到的类型导出为 unresolved，并写入警告。路径表达式无法解析或动词交集为空时，该方法失败。
 - 循环类型在 schema 里是 `$ref`，JSON 示例里是 `null` 并带警告。
 - 泛型参数要先替换，再解释父类。`class Page<T> extends Envelope<List<T>>` 不能把 `T` 留在父类参数里。

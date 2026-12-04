@@ -1,5 +1,11 @@
 package fixtures;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+import org.springframework.core.annotation.AliasFor;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -424,6 +430,22 @@ public final class CombineControllers {
 	public static class AliasForSame {
 		@RequestMapping(value = "/same", path = "/same", method = RequestMethod.GET)
 		public String same() {
+			return "ok";
+		}
+	}
+
+	@Target(ElementType.METHOD)
+	@Retention(RetentionPolicy.RUNTIME)
+	@RequestMapping(method = RequestMethod.GET)
+	public @interface GetJson {
+		@AliasFor(annotation = RequestMapping.class, attribute = "path")
+		String uri() default "";
+	}
+
+	@RestController
+	public static class AliasForUri {
+		@GetJson(uri = "/books")
+		public String list() {
 			return "ok";
 		}
 	}

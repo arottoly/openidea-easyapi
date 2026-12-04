@@ -102,6 +102,10 @@ pub struct Operation {
     pub response: Option<Schema>,
     /// `application/json`, `application/octet-stream`, or `text/event-stream`.
     pub response_content: String,
+    /// HTTP status from `@ResponseStatus`, otherwise 200 or 204.
+    pub response_status: u16,
+    /// `@RequestMapping(name=…)` when present.
+    pub mapping_name: Option<String>,
     pub deprecated: bool,
     pub authenticated: bool,
     pub file: String,

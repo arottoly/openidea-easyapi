@@ -121,7 +121,7 @@ The parser reads the current selection and the types it names. It does not scan 
 - `@FeignClient` is an outbound client and is not uploaded with controllers by default.
 - Jakarta REST `@Path`, `@GET`, `@POST`, `@PUT`, `@DELETE`, `@PATCH`, `@PathParam`, `@QueryParam`, `@HeaderParam`, `@BeanParam`, `@Consumes`, and `@Produces` use the same schema pipeline.
 - `static final String` constants in the file, and interface constants. A constant in another file is loaded by simple name. If it cannot be read, the method fails.
-- Composed annotations whose declaration itself has a Spring mapping. The use site's `value` or `path` overrides the meta path. Full `@AliasFor` is not implemented.
+- Composed annotations whose declaration itself has a Spring mapping. Use-site `value` / `path`, and `@AliasFor` remaps onto `@RequestMapping` attributes such as `path` and `method`.
 - Parameters: `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@RequestBody`. A bare simple type is a query parameter. A complex type expands its fields, with dotted names, up to four levels.
 - DTO, VO, record, enum, superclass fields, collections, maps, and nested generics such as `ApiRes<PageRes<UserVO>>`.
 - Jackson `@JsonProperty`, `@JsonIgnore`, and `@JsonIgnoreProperties`. `READ_ONLY` is response-only. `WRITE_ONLY` is request-only.
@@ -158,7 +158,7 @@ There is no `process:` capability. Tokens are not written into YAML, logs, the c
 - Category names are written as OpenAPI tags. Whether the platform shows them as nested folders depends on its importer.
 - Remote "created / updated / skipped" counts are not invented when the import response is only a batch result.
 - Simple type names can collide. `org.springframework.data.domain.Page` and a project type named `Page` are not distinguished by imports yet.
-- `@AliasFor`, matrix variables, and Lombok accessors that are not in the source are not implemented.
+- Matrix variables, Spring `${…}` property placeholders, API `version` attributes, and Lombok accessors that are not in the source are not implemented.
 - Properties export is not implemented.
 - EasyYapi Groovy, JavaScript, and v3 filter syntax are reported and not executed.
 - This environment ran the unit tests, Clippy, and `openidea-plugin check`. It did not click through the OpenIDEA window.

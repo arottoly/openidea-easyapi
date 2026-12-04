@@ -608,6 +608,11 @@ public final class SpringOracle {
 		}
 
 		@Bean
+		CombineControllers.AliasForUri aliasForUri() {
+			return new CombineControllers.AliasForUri();
+		}
+
+		@Bean
 		CombineControllers.ItemsController itemsController() {
 			return new CombineControllers.ItemsController();
 		}
